@@ -87,6 +87,7 @@ fn main() {
             ui::reveal,
             ui::toast_data,
             ui::toast_close,
+            ui::report_error,
             ui::new_capture,
             ui::open_dir,
             ui::get_settings,
@@ -145,7 +146,7 @@ fn main() {
                 }
             });
             for f in apply_hotkeys(&handle) {
-                ui::notify(&handle, "shutter: kısayol alınamadı", &f);
+                ui::warn(&handle, "Kısayol alınamadı", &f);
             }
             Ok(())
         })

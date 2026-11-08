@@ -134,6 +134,10 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
     std::thread::spawn(move || {
         close_toasts(&app);
         let Ok(w) = overlay_window(&app, &format!("{TOAST_PREFIX}{id}"), "toast.html") else { return };
+        if TOAST.lock().unwrap().as_ref().is_none_or(|t| t.0 != id) {
+            let _ = w.destroy(); // a newer toast was asked for while this window was being built
+            return;
+        }
         overlay(&w);
         if let Some(m) = app.primary_monitor().ok().flatten() {
             let k = m.scale_factor();
@@ -161,7 +165,17 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
 
 fn fail(app: &AppHandle, msg: &str) {
     eprintln!("shutter: {msg}");
-    toast(app, "err", "shutter: hata", msg, None);
+    toast(app, "err", "Hata", msg, None);
+}
+
+/// An error the page could not show itself (a file that is gone, a folder that will not open).
+pub fn warn(app: &AppHandle, title: &str, body: &str) {
+    toast(app, "err", title, body, None);
+}
+
+#[tauri::command]
+pub fn report_error(app: AppHandle, msg: String) {
+    warn(&app, "Hata", &msg);
 }
 
 #[tauri::command]
@@ -552,7 +566,7 @@ fn finish(app: &AppHandle, why: Option<Why>) {
                 Some(Why::Disk) => format!("{name} (disk doluyordu, durduruldu)"),
             };
             if why.is_some() || settings(app).notify {
-                toast(app, "ok", "Kayıt kaydedildi", &body, Some(&path));
+                toast(app, "ok", "Video kaydedildi", &body, Some(&path));
             }
         }
         Err(e) => fail(app, &e),
@@ -620,12 +634,17 @@ pub struct Item {
 
 /// The newest captures of both folders, newest first.
 #[tauri::command]
-pub fn recent(app: AppHandle) -> Vec<Item> {
+pub fn recent(app: AppHandle) -> Result<Vec<Item>, String> {
     let s = settings(&app);
     let mut items: Vec<(std::time::SystemTime, Item)> = Vec::new();
     for (dir, video) in [(s.video_dir(), true), (s.shot_dir(), false)] {
         let exts: &[&str] = if video { &["mp4"] } else { &["png", "jpg"] };
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("klasör okunamadı: {} ({e})", dir.display())),
+        };
+        for e in rd.flatten() {
             let p = e.path();
             if !p.extension().is_some_and(|x| exts.iter().any(|y| x == *y)) {
                 continue;
@@ -645,7 +664,7 @@ pub fn recent(app: AppHandle) -> Vec<Item> {
         }
     }
     items.sort_by(|a, b| b.0.cmp(&a.0));
-    items.into_iter().take(20).map(|(_, i)| i).collect()
+    Ok(items.into_iter().take(20).map(|(_, i)| i).collect())
 }
 
 /// Only files inside the capture folders may be opened from the page.
@@ -653,7 +672,7 @@ fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let s = settings(app);
     let p = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
     for d in [s.video_dir(), s.shot_dir()] {
-        if std::fs::canonicalize(d).is_ok_and(|d| p.starts_with(d)) {
+        if p.is_file() && std::fs::canonicalize(d).is_ok_and(|d| p != d && p.starts_with(d)) {
             return Ok(p);
         }
     }
@@ -662,12 +681,11 @@ fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
     let p = own_file(&app, &path)?;
-    std::process::Command::new("cmd")
-        .args(["/c", "start", ""])
+    // explorer opens the file with its default program; no shell sees the name (cmd would
+    // run the part after an `&`)
+    std::process::Command::new("explorer")
         .arg(p)
-        .creation_flags(0x0800_0000)
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -722,10 +740,24 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, 
     if !s.shot_key.is_empty() && s.shot_key.eq_ignore_ascii_case(&s.video_key) {
         return Err("iki kısayol aynı olamaz".into());
     }
+    for d in [s.shot_dir(), s.video_dir()] {
+        if bad_dir(&d) {
+            return Err(format!("bu klasör seçilemez: {}", d.display()));
+        }
+    }
     s.save()?;
     *app.state::<Mutex<Settings>>().lock().unwrap() = s;
     allow_dirs(&app);
     Ok(crate::apply_hotkeys(&app))
+}
+
+/// A drive root or a system folder: the page may delete inside the capture folders, so these never qualify.
+fn bad_dir(d: &std::path::Path) -> bool {
+    d.parent().is_none()
+        || ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .any(|v| d.starts_with(v))
 }
 
 /// Shortcuts off while the page records a new key (the old one would start a capture), back on after.

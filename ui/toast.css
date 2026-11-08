@@ -15,12 +15,13 @@ body.toastpage{padding:10px;display:flex}
 .txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
 .txt b{font-size:14px;line-height:1.2;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .txt span{font-size:12px;line-height:1.35;color:oklch(.7 .016 190);overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
-.x{position:absolute;right:8px;top:8px;border:0;background:none;color:oklch(.7 .016 190);border-radius:8px;padding:5px;cursor:pointer;display:grid}
+.x{position:absolute;right:8px;top:50%;transform:translateY(-50%);border:0;background:none;color:oklch(.7 .016 190);border-radius:8px;padding:5px;cursor:pointer;display:grid}
 .x:hover{background:oklch(1 0 0/.1);color:#fff}
 .x svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
 .x:focus-visible{outline:2px solid var(--accent)}
-.bar{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--accent);transform-origin:left;animation:drain linear forwards}
-.card.err .bar{background:var(--rec)}
-.card.info .bar{background:oklch(.7 .016 190)}
+.prog{position:absolute;left:0;bottom:0;height:3px;width:100%;background:var(--accent);transform-origin:left;animation:drain linear forwards}
+.card.err .prog{background:var(--rec)}
+.card.info .prog{background:oklch(.7 .016 190)}
 @keyframes drain{to{transform:scaleX(0)}}
 @media (prefers-reduced-motion:no-preference){.card{animation:slide .35s cubic-bezier(.2,.8,.2,1) both}@keyframes slide{from{opacity:0;transform:translateX(24px)}}}
+@media (prefers-reduced-motion:reduce){.prog{animation:none}}

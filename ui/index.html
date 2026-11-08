@@ -53,7 +53,7 @@
       </div>
       <button type="button" id="new" class="fire">
         <svg class="blades" viewBox="0 0 176 176" aria-hidden="true"><use href="#mark"/></svg>
-        <span>Yeni çekim</span><kbd>Ctrl N</kbd>
+        <span>Yeni çekim</span><kbd>Ctrl+N</kbd>
       </button>
     </div>
   </section>
@@ -61,9 +61,10 @@
   <section class="sheet" aria-labelledby="h-recent">
     <div class="head"><h1 id="h-recent" aria-label="Son kayıtlar" title="Son kayıtlar"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10a7 7 0 1 0 2.2-5.1M3 3.5v3.2h3.2M10 6.5V10l2.5 1.5"/></svg></h1><span id="count" class="count"></span><button type="button" id="folder" class="ibtn" aria-label="Klasörü aç" title="Klasörü aç"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 6A1.5 1.5 0 0 1 4 4.5h3.2l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.8v6.7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg></button></div>
     <ul id="list" class="grid"></ul>
-    <div id="empty" class="empty" hidden aria-label="Henüz kayıt yok" title="Henüz kayıt yok">
+    <div id="empty" class="empty" role="status" hidden aria-label="Henüz kayıt yok" title="Henüz kayıt yok">
       <div class="frame"><svg viewBox="0 0 176 176" aria-hidden="true"><use href="#mark"/></svg></div>
-      <kbd>Ctrl N</kbd>
+      <kbd id="empty-k">Ctrl+N</kbd>
+      <small id="empty-msg" hidden></small>
     </div>
   </section>
 </main>

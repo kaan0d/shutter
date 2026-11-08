@@ -22,7 +22,7 @@ pub const MIN_FREE: u64 = 1 << 30;
 /// ffmpeg stops the file itself at this size (bytes).
 pub const MAX_BYTES: u64 = 2 << 30;
 /// How long `q` gets to finish the file before ffmpeg is killed.
-const STOP_WAIT: Duration = Duration::from_secs(3);
+const STOP_WAIT: Duration = Duration::from_secs(20);
 /// Red frame: gap between the recorded area and the frame, and the frame's thickness (physical
 /// pixels). The gap keeps the frame out of the picture.
 pub const FRAME_GAP: u32 = 3;
@@ -608,8 +608,8 @@ impl Recording {
         let clean = self.finish_child();
         std::thread::sleep(Duration::from_millis(50)); // let the stderr reader drain
         if !clean {
-            let _ = std::fs::remove_file(&self.part);
-            return Err("ffmpeg kapanmadı, kayıt silindi".into());
+            // the file has no index and may not play, but it is the recording: keep it
+            return Err(format!("ffmpeg kapanmadı; yarım dosya saklandı: {}", self.part.display()));
         }
         if self.size() == 0 {
             let _ = std::fs::remove_file(&self.part);

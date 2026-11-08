@@ -68,7 +68,7 @@ addEventListener('contextmenu', (e) => {
   pick({ x: 0, y: 0, w: innerWidth, h: innerHeight });
 });
 addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') invoke('capture_abort_select').catch(() => {});
-  else if (e.key === 'Enter' && sel) pick(sel);
+  // Esc is the app's global shortcut while a picker is open; a second handler here would fire twice
+  if (e.key === 'Enter') pick(sel || { x: 0, y: 0, w: innerWidth, h: innerHeight });
 });
 

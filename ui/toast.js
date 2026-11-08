@@ -31,6 +31,6 @@ const ICON = {
     lead.innerHTML = ICON[d.kind] || ICON.info;
   }
   $('x').onclick = (e) => { e.stopPropagation(); invoke('toast_close').catch(() => {}); };
-  $('bar').style.animationDuration = `${d.ms}ms`;
+  $('prog').style.animationDuration = `${d.ms}ms`;
   card.hidden = false;
 })();
