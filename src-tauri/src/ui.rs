@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
-use tauri_plugin_notification::NotificationExt;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn,
@@ -88,13 +87,91 @@ fn settings(app: &AppHandle) -> Settings {
     app.state::<Mutex<Settings>>().lock().unwrap().clone()
 }
 
+/// What the toast page shows. The page asks for it with `toast_data` when it has loaded.
+#[derive(Clone, Serialize)]
+pub struct ToastData {
+    kind: &'static str,
+    title: String,
+    body: String,
+    path: Option<String>,
+    video: bool,
+    ms: u64,
+}
+
+const TOAST_PREFIX: &str = "capture-toast-";
+const TOAST_SIZE: (f64, f64) = (380.0, 104.0);
+const TOAST_MARGIN: f64 = 12.0;
+static TOAST: Mutex<Option<(u64, ToastData)>> = Mutex::new(None);
+
+fn close_toasts(app: &AppHandle) {
+    for (label, w) in app.webview_windows() {
+        if label.starts_with(TOAST_PREFIX) {
+            let _ = w.destroy();
+        }
+    }
+}
+
+/// Our own notification: a small card at the bottom right of the main screen. It never takes
+/// the focus, is kept out of screenshots, and goes away by itself (or on a click).
+fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&std::path::Path>) {
+    let ms = if kind == "err" { 9000 } else { 5500 };
+    let data = ToastData {
+        kind,
+        title: title.into(),
+        body: body.into(),
+        video: path.is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))),
+        path: path.map(|p| p.to_string_lossy().into_owned()),
+        ms,
+    };
+    let id = {
+        let mut g = TOAST.lock().unwrap();
+        let id = g.as_ref().map_or(0, |t| t.0) + 1;
+        *g = Some((id, data));
+        id
+    };
+    let app = app.clone();
+    // windows are built off the event loop thread (building from it can deadlock)
+    std::thread::spawn(move || {
+        close_toasts(&app);
+        let Ok(w) = overlay_window(&app, &format!("{TOAST_PREFIX}{id}"), "toast.html") else { return };
+        overlay(&w);
+        if let Some(m) = app.primary_monitor().ok().flatten() {
+            let k = m.scale_factor();
+            let wa = m.work_area();
+            let (tw, th) = ((TOAST_SIZE.0 * k).round() as u32, (TOAST_SIZE.1 * k).round() as u32);
+            let g = (TOAST_MARGIN * k).round() as i32;
+            let r = Rect {
+                x: wa.position.x + wa.size.width as i32 - tw as i32 - g,
+                y: wa.position.y + wa.size.height as i32 - th as i32 - g,
+                w: tw,
+                h: th,
+            };
+            place(&w, r, false);
+        }
+        std::thread::sleep(Duration::from_millis(ms));
+        if TOAST.lock().unwrap().as_ref().is_some_and(|t| t.0 == id) {
+            let _ = w.destroy();
+        }
+    });
+}
+
 pub fn notify(app: &AppHandle, title: &str, body: &str) {
-    let _ = app.notification().builder().title(title).body(body).show();
+    toast(app, "info", title, body, None);
 }
 
 fn fail(app: &AppHandle, msg: &str) {
     eprintln!("shutter: {msg}");
-    notify(app, "shutter: hata", msg);
+    toast(app, "err", "shutter: hata", msg, None);
+}
+
+#[tauri::command]
+pub fn toast_data() -> Option<ToastData> {
+    TOAST.lock().unwrap().as_ref().map(|t| t.1.clone())
+}
+
+#[tauri::command]
+pub fn toast_close(app: AppHandle) {
+    close_toasts(&app);
 }
 
 fn hwnd(w: &WebviewWindow) -> Option<HWND> {
@@ -348,7 +425,7 @@ fn take_shot(app: &AppHandle, rect: Rect) {
                     Some(false) => " (panoya kopyalanamadı)",
                     None => "",
                 };
-                notify(app, "Ekran görüntüsü kaydedildi", &format!("{name}{note}"));
+                toast(app, "ok", "Ekran görüntüsü kaydedildi", &format!("{name}{note}"), Some(&out));
             }
         }
         Err(e) => fail(app, &e),
@@ -475,7 +552,7 @@ fn finish(app: &AppHandle, why: Option<Why>) {
                 Some(Why::Disk) => format!("{name} (disk doluyordu, durduruldu)"),
             };
             if why.is_some() || settings(app).notify {
-                notify(app, "Kayıt kaydedildi", &body);
+                toast(app, "ok", "Kayıt kaydedildi", &body, Some(&path));
             }
         }
         Err(e) => fail(app, &e),

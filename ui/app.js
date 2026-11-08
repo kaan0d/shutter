@@ -36,6 +36,9 @@ mode(video);
 const ICON = {
   shot: '<svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.3"/><path d="m4 15 4.2-4 3 2.6 2.3-2 3.5 3.4"/></svg>',
   video: '<svg viewBox="0 0 20 20"><rect x="2.5" y="5" width="10.5" height="10" rx="2"/><path d="m13 9 4.5-2.5v7L13 11"/></svg>',
+  folder: '<svg viewBox="0 0 20 20"><path d="M2.5 6A1.5 1.5 0 0 1 4 4.5h3.2l1.6 1.8H16A1.5 1.5 0 0 1 17.5 7.8v6.7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
+  trash: '<svg viewBox="0 0 20 20"><path d="M4 6h12M8 6V4h4v2M5.5 6l.7 10h7.6l.7-10M8.5 9v4.5M11.5 9v4.5"/></svg>',
+  check: '<svg viewBox="0 0 20 20"><path d="m4.5 10.5 3.6 3.6 7.4-8"/></svg>',
 };
 // a picture shows itself; a video shows its first frame; the icon stays until it has loaded
 function thumb(box, it) {
@@ -69,7 +72,7 @@ async function refresh() {
     li.className = 'tile';
     li.tabIndex = 0;
     li.style.setProperty('--i', Math.min(i, 12));
-    li.innerHTML = `<div class="th">${ICON[it.video ? 'video' : 'shot']}<span class="tag"></span><div class="acts"><button type="button" class="rv">Klasörde göster</button><button type="button" class="rv del">Sil</button></div></div><div><div class="nm"></div><div class="sub"></div></div>`;
+    li.innerHTML = `<div class="th">${ICON[it.video ? 'video' : 'shot']}<span class="tag"></span><div class="acts"><button type="button" class="rv rev" aria-label="Klasörde göster" title="Klasörde göster">${ICON.folder}</button><button type="button" class="rv del" aria-label="Sil" title="Sil">${ICON.trash}</button></div></div><div><div class="nm"></div><div class="sub"></div></div>`;
     thumb(li.querySelector('.th'), it);
     li.querySelector('.tag').textContent = it.name.split('.').pop().toUpperCase();
     li.querySelector('.nm').textContent = it.name;
@@ -77,15 +80,16 @@ async function refresh() {
     const open = () => invoke('open_path', { path: it.path }).catch(() => {});
     li.onclick = open;
     li.onkeydown = (e) => { if (e.key === 'Enter') open(); };
-    li.querySelector('.rv').onclick = (e) => { e.stopPropagation(); invoke('reveal', { path: it.path }).catch(() => {}); };
+    li.querySelector('.rev').onclick = (e) => { e.stopPropagation(); invoke('reveal', { path: it.path }).catch(() => {}); };
     const del = li.querySelector('.del');
     let armed = 0;
     del.onclick = async (e) => {
       e.stopPropagation();
       if (!armed) { // second click within 3 s confirms
-        del.textContent = 'Emin misin?';
+        del.innerHTML = ICON.check;
+        del.title = del.ariaLabel = 'Emin misin?';
         del.classList.add('armed');
-        armed = setTimeout(() => { armed = 0; del.textContent = 'Sil'; del.classList.remove('armed'); }, 3000);
+        armed = setTimeout(() => { armed = 0; del.innerHTML = ICON.trash; del.title = del.ariaLabel = 'Sil'; del.classList.remove('armed'); }, 3000);
         return;
       }
       clearTimeout(armed);
@@ -108,6 +112,7 @@ const view = (set) => {
   $('v-main').hidden = set;
   $('v-set').hidden = !set;
   $('foot').hidden = set;
+  $('gear').hidden = set;
 };
 function foot() {
   for (const [id, k] of [['f-shot', 'shot_key'], ['f-video', 'video_key']]) {

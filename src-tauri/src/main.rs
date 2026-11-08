@@ -52,7 +52,6 @@ pub fn refresh_tray(app: &AppHandle) {
 fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| ui::show_main(app)))
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -86,6 +85,8 @@ fn main() {
             ui::recent,
             ui::open_path,
             ui::reveal,
+            ui::toast_data,
+            ui::toast_close,
             ui::new_capture,
             ui::open_dir,
             ui::get_settings,
