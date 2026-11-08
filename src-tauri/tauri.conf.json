@@ -12,10 +12,10 @@
         "label": "main",
         "title": "shutter",
         "url": "index.html",
-        "width": 560,
-        "height": 640,
-        "minWidth": 440,
-        "minHeight": 360,
+        "width": 780,
+        "height": 720,
+        "minWidth": 520,
+        "minHeight": 420,
         "center": true
       }
     ],

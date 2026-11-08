@@ -16,14 +16,25 @@ function mode(v) {
 }
 $('m-shot').onclick = () => mode(false);
 $('m-video').onclick = () => mode(true);
-$('delay').value = store.get('delay', '0');
-$('delay').onchange = () => store.set('delay', $('delay').value);
-$('new').onclick = () => invoke('new_capture', { video, delay: Number($('delay').value) }).catch(() => {});
+let delay = Number(store.get('delay', '0'));
+function setDelay(v) {
+  delay = v;
+  store.set('delay', String(v));
+  for (const c of document.querySelectorAll('#delay .chip')) c.setAttribute('aria-checked', String(Number(c.dataset.v) === v));
+}
+for (const c of document.querySelectorAll('#delay .chip')) c.onclick = () => setDelay(Number(c.dataset.v));
+setDelay(delay);
+let turn = 0; // the logo's blades quarter-turn on every capture: the same shape, the accent blade moves on
+$('new').onclick = () => {
+  turn += 90;
+  $('new').querySelector('.blades').style.transform = `rotate(${turn}deg)`;
+  invoke('new_capture', { video, delay }).catch(() => {});
+};
 $('folder').onclick = () => invoke('open_dir', { video }).catch(() => {});
 mode(video);
 
 const ICON = {
-  shot: '<svg viewBox="0 0 20 20"><path d="M3 7a2 2 0 0 1 2-2h1.5l1-1.5h5l1 1.5H15a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><circle cx="10" cy="10.5" r="3"/></svg>',
+  shot: '<svg viewBox="0 0 20 20"><rect x="3" y="4" width="14" height="12" rx="2"/><circle cx="7.5" cy="8.5" r="1.3"/><path d="m4 15 4.2-4 3 2.6 2.3-2 3.5 3.4"/></svg>',
   video: '<svg viewBox="0 0 20 20"><rect x="2.5" y="5" width="10.5" height="10" rx="2"/><path d="m13 9 4.5-2.5v7L13 11"/></svg>',
 };
 // a picture shows itself; a video shows its first frame; the icon stays until it has loaded
@@ -32,7 +43,7 @@ function thumb(box, it) {
   const el = document.createElement(it.video ? 'video' : 'img');
   if (it.video) { el.muted = true; el.preload = 'metadata'; el.src = `${url}#t=0.1`; el.onloadeddata = () => show(); }
   else { el.decoding = 'async'; el.src = url; el.onload = () => show(); }
-  const show = () => { box.textContent = ''; box.classList.add('thumb'); box.append(el); };
+  const show = () => { box.querySelector('svg')?.remove(); box.prepend(el); };
 }
 function ago(s) {
   if (s < 60) return 'az önce';
@@ -43,18 +54,24 @@ function ago(s) {
 function size(b) {
   return b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
 }
+let first = true; // the tiles rise only on the first paint, not on every refocus
 async function refresh() {
   let items = [];
   try { items = await invoke('recent'); } catch { /* backend not ready */ }
   $('empty').hidden = items.length > 0;
+  $('count').textContent = items.length ? String(items.length).padStart(2, '0') : '';
   const ul = $('list');
+  ul.classList.toggle('in', first && items.length > 0);
+  first = false;
   ul.textContent = '';
-  for (const it of items) {
+  items.forEach((it, i) => {
     const li = document.createElement('li');
-    li.className = 'item';
+    li.className = 'tile';
     li.tabIndex = 0;
-    li.innerHTML = `<span class="ic">${ICON[it.video ? 'video' : 'shot']}</span><span class="tx"><div class="nm"></div><div class="sub"></div></span><button type="button" class="rv">Klasörde göster</button><button type="button" class="rv del">Sil</button>`;
-    thumb(li.querySelector('.ic'), it);
+    li.style.setProperty('--i', Math.min(i, 12));
+    li.innerHTML = `<div class="th">${ICON[it.video ? 'video' : 'shot']}<span class="tag"></span><div class="acts"><button type="button" class="rv">Klasörde göster</button><button type="button" class="rv del">Sil</button></div></div><div><div class="nm"></div><div class="sub"></div></div>`;
+    thumb(li.querySelector('.th'), it);
+    li.querySelector('.tag').textContent = it.name.split('.').pop().toUpperCase();
     li.querySelector('.nm').textContent = it.name;
     li.querySelector('.sub').textContent = `${ago(it.age)} · ${size(it.bytes)}`;
     const open = () => invoke('open_path', { path: it.path }).catch(() => {});
@@ -76,7 +93,7 @@ async function refresh() {
       refresh();
     };
     ul.append(li);
-  }
+  });
 }
 refresh();
 // the window comes back after a capture: reload the list then
@@ -91,12 +108,15 @@ const view = (set) => {
   $('v-main').hidden = set;
   $('v-set').hidden = !set;
   $('foot').hidden = set;
-  document.querySelector('.tools').classList.toggle('off', set);
 };
 function foot() {
   for (const [id, k] of [['f-shot', 'shot_key'], ['f-video', 'video_key']]) {
     $(id).hidden = !cfg[k];
     $(id).querySelector('kbd').textContent = cfg[k];
+  }
+  for (const [id, k] of [['k-shot', 'shot_key'], ['k-video', 'video_key']]) {
+    $(id).hidden = !cfg[k];
+    $(id).textContent = cfg[k];
   }
 }
 function msg(t, err) {

@@ -5,6 +5,7 @@ const T = window.__TAURI__;
 const invoke = (cmd, args) => T.core.invoke(cmd, args);
 const box = document.getElementById('box');
 const hint = document.getElementById('hint');
+const dims = document.getElementById('dims');
 // window labels are capture-sel-<screen index>
 const mon = Number(((T && T.window && T.window.getCurrentWindow().label) || '').split('-').pop()) || 0;
 const MIN = 8; // css px: a click is not a box
@@ -13,8 +14,13 @@ let sel = null; // {x, y, w, h} once a box exists
 
 function draw(r) {
   box.hidden = !r;
+  dims.hidden = !r;
   document.body.classList.toggle('has-box', !!r);
   if (!r) return;
+  // size in real pixels, under the box (inside it when the box touches the screen bottom)
+  dims.textContent = `${Math.round(r.w * devicePixelRatio)} × ${Math.round(r.h * devicePixelRatio)}`;
+  dims.style.left = r.x + 'px';
+  dims.style.top = (r.y + r.h + 36 > innerHeight ? r.y + r.h - 30 : r.y + r.h + 10) + 'px';
   box.style.left = r.x + 'px';
   box.style.top = r.y + 'px';
   box.style.width = r.w + 'px';
