@@ -49,10 +49,10 @@ function thumb(box, it) {
   const show = () => { box.querySelector('svg')?.remove(); box.prepend(el); };
 }
 function ago(s) {
-  if (s < 60) return 'az önce';
-  if (s < 3600) return `${Math.floor(s / 60)} dk önce`;
-  if (s < 86400) return `${Math.floor(s / 3600)} sa önce`;
-  return `${Math.floor(s / 86400)} gün önce`;
+  if (s < 60) return 'şimdi';
+  if (s < 3600) return `${Math.floor(s / 60)} dk`;
+  if (s < 86400) return `${Math.floor(s / 3600)} sa`;
+  return `${Math.floor(s / 86400)} gün`;
 }
 function size(b) {
   return b >= 1 << 20 ? `${(b / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`;
@@ -72,11 +72,10 @@ async function refresh() {
     li.className = 'tile';
     li.tabIndex = 0;
     li.style.setProperty('--i', Math.min(i, 12));
-    li.innerHTML = `<div class="th">${ICON[it.video ? 'video' : 'shot']}<span class="tag"></span><div class="acts"><button type="button" class="rv rev" aria-label="Klasörde göster" title="Klasörde göster">${ICON.folder}</button><button type="button" class="rv del" aria-label="Sil" title="Sil">${ICON.trash}</button></div></div><div><div class="nm"></div><div class="sub"></div></div>`;
+    li.innerHTML = `<div class="th">${ICON[it.video ? 'video' : 'shot']}<div class="acts"><button type="button" class="rv rev" aria-label="Klasörde göster" title="Klasörde göster">${ICON.folder}</button><button type="button" class="rv del" aria-label="Sil" title="Sil">${ICON.trash}</button></div></div><div><div class="nm"></div><div class="sub"></div></div>`;
     thumb(li.querySelector('.th'), it);
-    li.querySelector('.tag').textContent = it.name.split('.').pop().toUpperCase();
     li.querySelector('.nm').textContent = it.name;
-    li.querySelector('.sub').textContent = `${ago(it.age)} · ${size(it.bytes)}`;
+    li.querySelector('.sub').textContent = `${it.name.split('.').pop().toUpperCase()} · ${ago(it.age)} · ${size(it.bytes)}`;
     const open = () => invoke('open_path', { path: it.path }).catch(() => {});
     li.onclick = open;
     li.onkeydown = (e) => { if (e.key === 'Enter') open(); };
