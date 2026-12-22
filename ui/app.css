@@ -11,6 +11,10 @@ body{background:var(--background);display:flex;flex-direction:column}
 .brand svg{width:16px;height:16px}
 .brand *,.gap{pointer-events:none}
 .bar .gap{flex:1;pointer-events:auto}
+.fresh{display:flex;align-items:center;gap:6px;align-self:center;height:28px;margin-right:var(--s2);padding:0 12px;border:0;border-radius:var(--r-md,6px);background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.fresh[hidden]{display:none}
+.fresh svg{width:14px;height:14px}
+@media (max-width:1000px){.fresh span{display:none}}
 nav{display:flex;align-items:center;gap:2px}
 nav button{display:flex;align-items:center;gap:6px;height:28px;padding:0 10px;border:0;border-radius:var(--r-sm);background:none;color:var(--text-secondary);font-weight:500;transition:background var(--fast),color var(--fast)}
 nav button .icon{width:15px;height:15px}

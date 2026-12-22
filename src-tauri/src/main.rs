@@ -9,6 +9,7 @@ mod ppocr;
 mod scroll;
 mod setup;
 mod ui;
+mod update;
 mod win;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -86,6 +87,10 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("text", "tray.text")?,
             &item("rec", "tray.record")?,
         ])?;
+    }
+    if let Some(v) = update::waiting() {
+        let label = tx("tray.update", v);
+        menu.append_items(&[&sep()?, &MenuItem::with_id(app, "update", label, true, None::<&str>)?])?;
     }
     menu.append_items(&[&sep()?, &item("shots", "tray.shots")?, &item("videos", "tray.videos")?, &sep()?, &item("quit", "tray.quit")?])?;
     Ok(menu)
@@ -193,6 +198,9 @@ fn main() {
             library::copy_text,
             library::copy_text_data,
             library::open_repo,
+            update::update_state,
+            update::update_check,
+            update::update_install,
         ])
         .on_window_event(|w, ev| {
             // the main window hides to the tray instead of ending the app
@@ -210,6 +218,10 @@ fn main() {
         .setup(move |app| {
             if quits(&std::env::args().collect::<Vec<_>>()) {
                 std::process::exit(0); // the setup asked, and nothing was running
+            }
+            let arg = |name: &str| std::env::args().any(|a| a == name);
+            if update::at_start(arg("--hidden")) {
+                std::process::exit(0);
             }
             let handle = app.handle().clone();
             i18n::set(&ui::settings(&handle).lang);
@@ -236,13 +248,18 @@ fn main() {
                             ui::warn(app, &t("toast.error"), &e);
                         }
                     }
+                    "update" => {
+                        if let Err(e) = update::update_install() {
+                            ui::warn(app, &t("toast.error"), &e);
+                        }
+                    }
                     "quit" => quit(app),
                     _ => {}
                 })
                 .build(app)?;
             library::allow_dirs(&handle);
             // started with Windows: only the tray
-            if !std::env::args().any(|a| a == "--hidden") {
+            if !arg("--hidden") {
                 ui::show_main(&handle);
             }
             let h = handle.clone();
@@ -254,6 +271,12 @@ fn main() {
             for f in apply_hotkeys(&handle) {
                 ui::warn(&handle, &t("toast.key"), &f);
             }
+            if arg("--updated") {
+                ui::notify(&handle, &t("update.done"), &tx("about.version", env!("CARGO_PKG_VERSION")));
+            } else if arg("--update-failed") {
+                ui::warn(&handle, &t("toast.error"), &t("update.failed"));
+            }
+            update::watch(&handle);
             Ok(())
         })
         .build(ctx)

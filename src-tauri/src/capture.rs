@@ -98,6 +98,8 @@ pub struct Settings {
     pub lang: String,
     /// Start with Windows, in the tray.
     pub autostart: bool,
+    /// Look for new versions and download them.
+    pub auto_update: bool,
     /// The close button hides the window; off, it ends the app.
     pub close_to_tray: bool,
     /// What the picker starts with: see `KINDS`.
@@ -167,6 +169,7 @@ impl Default for Settings {
             print_skip: Vec::new(),
             lang: "auto".into(),
             autostart: false,
+            auto_update: true,
             close_to_tray: true,
             shot_mode: "region".into(),
             video_mode: "region".into(),

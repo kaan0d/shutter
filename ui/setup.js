@@ -24,6 +24,8 @@ function ask() {
   const need = h('span', { class: 'num' });
   const count = () => { const n = info.base + (want.models ? info.models : 0); need.textContent = n ? t('setup.need', size(n)) : t('setup.none'); };
   show(t(info.installed ? 'setup.update' : 'setup.title'), t('setup.intro'), h('div', { class: 'opts' },
+    // always part of it, so a line without a switch
+    info.base > 0 && h('div', null, h('span', null, 'ffmpeg', h('small', null, t('setup.ffmpeg_hint', size(info.base)))), h('b', null, t('setup.required'))),
     info.models > 0 && option(t('setup.models'), t('setup.models_hint', size(info.models)), want.models, (v) => { want.models = v; count(); }),
     option(t('setup.desktop'), null, want.desktop, (v) => { want.desktop = v; }),
     option(t('set.autostart'), null, want.autostart, (v) => { want.autostart = v; })),

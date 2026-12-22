@@ -248,7 +248,7 @@ export function setup() {
 }
 
 /* ---- state shared by the pages ---- */
-export const app = { cfg: null, lib: null, error: null, go: null, edit: null };
+export const app = { cfg: null, lib: null, error: null, go: null, edit: null, update: { step: '' }, onUpdate: null };
 /* Changes settings right away. Returns false (and says why) when the app refuses. */
 export async function save(patch) {
   try {

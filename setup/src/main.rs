@@ -25,7 +25,7 @@ fn main() -> std::io::Result<()> {
     let exe = dir.join("shutter-setup.exe");
     fs::create_dir_all(&dir)?;
     fs::write(&exe, unpack()?)?;
-    let end = process::Command::new(&exe).status();
+    let end = process::Command::new(&exe).args(env::args_os().skip(1)).status();
     let _ = fs::remove_file(&exe);
     let _ = fs::remove_dir(&dir);
     end.map(drop)

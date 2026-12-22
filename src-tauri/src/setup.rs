@@ -31,6 +31,16 @@ fn uninstalling() -> bool {
     std::env::args().any(|a| a == "--uninstall")
 }
 
+/// Started by an update: no window, no questions.
+fn silent() -> bool {
+    std::env::args().any(|a| a == "--silent")
+}
+
+/// Whether this program is the installed copy.
+pub fn is_installed() -> bool {
+    std::env::current_exe().and_then(fs::canonicalize).ok().zip(fs::canonicalize(exe()).ok()).is_some_and(|(a, b)| a == b)
+}
+
 /// Whether this start is for the setup window.
 pub fn wanted() -> bool {
     let named = |p: PathBuf| p.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
@@ -62,23 +72,24 @@ fn quoted(script: &'static str, before: &str) -> &'static str {
     script.split_once(before).and_then(|(_, s)| s.strip_prefix('\'')?.split('\'').next()).expect("script")
 }
 
-struct Download {
+pub struct Download {
     /// Text key of the step.
-    step: &'static str,
-    url: String,
-    sha: &'static str,
-    bytes: u64,
-    to: PathBuf,
+    pub step: &'static str,
+    pub url: String,
+    pub sha: String,
+    pub bytes: u64,
+    pub to: PathBuf,
     /// The same file from the developer scripts, copied when it is there.
-    have: PathBuf,
+    pub have: PathBuf,
 }
 
+// shortcut: a file that is there counts as good, so a newer ffmpeg or model needs a check of its version here
 /// What is not in the program folder yet.
 fn downloads(models: bool) -> Vec<Download> {
     let mut all = vec![Download {
         step: "setup.get_ffmpeg",
         url: quoted(FFMPEG, "$url = ").into(),
-        sha: quoted(FFMPEG, "$sha = "),
+        sha: quoted(FFMPEG, "$sha = ").into(),
         bytes: FFMPEG_BYTES,
         to: home().join(capture::FFMPEG),
         have: data_dir().join(capture::FFMPEG),
@@ -88,7 +99,7 @@ fn downloads(models: bool) -> Vec<Download> {
         all.push(Download {
             step: "setup.get_models",
             url: format!("{}/{name}/PP-OCRv6_{name}_small.onnx", quoted(MODELS, "$from = ")),
-            sha: quoted(MODELS, &format!("    {name} = ")),
+            sha: quoted(MODELS, &format!("    {name} = ")).into(),
             bytes,
             to: home().join(&file),
             have: data_dir().join(&file),
@@ -147,7 +158,7 @@ fn size_kb() -> u32 {
     (files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>() / 1024) as u32
 }
 
-fn system(name: &str) -> Command {
+pub fn system(name: &str) -> Command {
     let mut c = Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("System32").join(name));
     c.creation_flags(capture::CREATE_NO_WINDOW);
     c
@@ -171,7 +182,7 @@ fn patiently(work: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
     work()
 }
 
-fn sha256(p: &Path) -> Result<String, String> {
+pub fn sha256(p: &Path) -> Result<String, String> {
     use std::io::Read;
     let hash = || -> windows::core::Result<String> {
         let h = HashAlgorithmProvider::OpenAlgorithm(&"SHA256".into())?.CreateHash()?;
@@ -188,7 +199,7 @@ fn sha256(p: &Path) -> Result<String, String> {
     hash().map_err(|e| e.to_string())
 }
 
-fn fetch(d: &Download, mut progress: impl FnMut(u64)) -> Result<(), String> {
+pub fn fetch(d: &Download, mut progress: impl FnMut(u64)) -> Result<(), String> {
     let dir = d.to.parent().expect("a file in a folder");
     let io = |e: std::io::Error| tx("err.folder", e);
     fs::create_dir_all(dir).map_err(io)?;
@@ -228,7 +239,10 @@ fn fetch(d: &Download, mut progress: impl FnMut(u64)) -> Result<(), String> {
 
 #[tauri::command(async)]
 fn setup_install(app: AppHandle, models: bool, desktop: bool, autostart: bool) -> Result<(), String> {
-    let say = |step, done, total| drop(app.emit("progress", Progress { step, done, total }));
+    install(models, desktop, autostart, |step, done, total| drop(app.emit("progress", Progress { step, done, total })))
+}
+
+fn install(models: bool, desktop: bool, autostart: bool, say: impl Fn(&'static str, u64, u64)) -> Result<(), String> {
     let (copies, todo): (Vec<_>, Vec<_>) = downloads(models).into_iter().partition(|d| d.have.is_file());
     let total = todo.iter().map(|d| d.bytes).sum();
     say("setup.copy", 0, total);
@@ -238,7 +252,13 @@ fn setup_install(app: AppHandle, models: bool, desktop: bool, autostart: bool) -
     fs::create_dir_all(home()).map_err(io)?;
     // read and write, not copy: the mark "from the internet" stays behind
     let me = std::env::current_exe().and_then(fs::read).map_err(io)?;
-    patiently(|| fs::write(exe(), &me)).map_err(|_| t("setup.in_use"))?;
+    // written next to it first: a full disk must not cost the program that works
+    let new = home().join("shutter.new");
+    fs::write(&new, &me).map_err(io)?;
+    patiently(|| fs::rename(&new, exe())).map_err(|_| {
+        let _ = fs::remove_file(&new);
+        t("setup.in_use")
+    })?;
 
     quit_running(); // one that runs from another folder
 
@@ -287,6 +307,7 @@ fn setup_uninstall(settings: bool) -> Result<(), String> {
     for part in ["ffmpeg", "ocr"] {
         patiently(|| gone(fs::remove_dir_all(home().join(part)))).map_err(|e| tx("err.folder", e))?;
     }
+    let _ = fs::remove_dir_all(data_dir().join("update"));
     if settings {
         let _ = fs::remove_file(data_dir().join("settings.json"));
     }
@@ -310,11 +331,23 @@ fn remove_later() {
     let _ = system("cmd.exe").raw_arg(line).current_dir(std::env::temp_dir()).spawn();
 }
 
+/// Installs over the old version with the choices made then, and starts the program again.
+fn update() {
+    let models = MODEL_BYTES.iter().all(|(n, _)| home().join(format!(r"ocr\{n}.onnx")).is_file());
+    let res = install(models, desktop_link().is_file(), Settings::load().autostart, |_, _, _| ());
+    let mut c = Command::new(exe());
+    c.current_dir(home()).args(std::env::args().filter(|a| a == "--hidden"));
+    let _ = c.arg(if res.is_ok() { "--updated" } else { "--update-failed" }).spawn();
+}
+
 pub fn run(mut ctx: tauri::Context<Wry>) {
     i18n::set(&Settings::load().lang);
+    if silent() {
+        return update();
+    }
     let w = &mut ctx.config_mut().app.windows[0];
     w.url = tauri::WebviewUrl::App("setup.html".into());
-    (w.width, w.height, w.min_width, w.min_height) = (540.0, 400.0, None, None);
+    (w.width, w.height, w.min_width, w.min_height) = (540.0, 440.0, None, None);
     w.resizable = false;
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![setup_info, setup_install, setup_open, setup_uninstall])
@@ -366,9 +399,9 @@ mod tests {
         fs::write(dir.path().join("build/bin/ffmpeg.exe"), "program").unwrap();
         fs::write(dir.path().join("build/readme.txt"), "text").unwrap();
         assert!(system("tar.exe").current_dir(dir.path()).args(["-a", "-cf", "a.zip", "build"]).status().unwrap().success());
-        let sha: &'static str = sha256(&zip).unwrap().leak();
+        let sha = sha256(&zip).unwrap();
         let url = format!("file:///{}", zip.display().to_string().replace('\\', "/"));
-        let mut d = Download { step: "", url, sha: "0", bytes: 7, to: to.clone(), have: PathBuf::new() };
+        let mut d = Download { step: "", url, sha: "0".into(), bytes: 7, to: to.clone(), have: PathBuf::new() };
         assert!(fetch(&d, |_| ()).is_err());
         assert!(!to.exists());
         d.sha = sha;

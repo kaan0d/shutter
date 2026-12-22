@@ -89,8 +89,25 @@ export function settings() {
         group(t('store.names'), template('shot', () => s().shot_format), template('video', () => s().video_format), h('div', { class: 'set' }, h('small', { class: 'fill' }, t('set.tokens')))),
         group(t('store.use'), line(false), line(true), app.lib?.free != null && set(t('store.free'), null, h('span', { class: 'num' }, size(app.lib.free))))];
     },
-    about: () => [about(), h('div', { class: 'row' }, btn({ label: t('help.open'), icon: 'help', onclick: () => app.go('help') }))],
+    about: () => [about(), updates(), h('div', { class: 'row' }, btn({ label: t('help.open'), icon: 'help', onclick: () => app.go('help') }))],
   };
+
+  /* What the updater is doing, kept current while the page is open */
+  function updates() {
+    const text = h('small', { role: 'status' }), b = btn({ label: t('update.check'), onclick: () => {} });
+    const row = h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, t('update.title')), text), b);
+    const draw = (u) => {
+      text.textContent = !u.installed ? t('update.source') : u.step === 'load' ? `${t('update.load', u.version)}  ·  ${u.percent}%` : u.step === 'ready' ? t('update.ready', u.version) : u.step === 'error' ? u.error : u.step ? t(`update.${u.step}`) : t('update.idle');
+      text.className = u.step === 'error' ? 'bad' : '';
+      b.replaceChildren(t(u.step === 'ready' ? 'update.install' : 'update.check'));
+      b.classList.toggle('primary', u.step === 'ready');
+      b.disabled = !u.installed || u.step === 'look' || u.step === 'load';
+      b.onclick = () => invoke(u.step === 'ready' ? 'update_install' : 'update_check').catch((e) => toast(e, 'err'));
+    };
+    app.onUpdate = draw;
+    draw(app.update);
+    return group(null, row, sw('auto_update', t('update.auto'), t('update.auto_hint')));
+  }
 
   /* PrintScreen with anything held, and the combinations that are left to other programs */
   function printGroup() {
@@ -144,6 +161,7 @@ export function settings() {
 
   function show(id) {
     tab = id;
+    app.onUpdate = null;
     tabs.forEach((b, i) => { b.setAttribute('aria-selected', TABS[i] === id); b.tabIndex = TABS[i] === id ? 0 : -1; });
     body.replaceChildren(...pages[id]().filter(Boolean));
   }

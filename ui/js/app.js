@@ -79,6 +79,17 @@ function tick() {
 }
 setInterval(tick, 500);
 
+/* ---- a new version ---- */
+const fresh = h('button', { type: 'button', class: 'fresh', hidden: true, onclick: () => invoke('update_install').catch((e) => toast(e, 'err')) });
+function update(u) {
+  app.update = u;
+  fresh.hidden = u.step !== 'ready';
+  fresh.replaceChildren(icon('save'), h('span', null, t('setup.go_update')));
+  fresh.dataset.tip = `${t('update.ready', u.version)}. ${t('update.install')}`;
+  fresh.setAttribute('aria-label', t('update.install'));
+  app.onUpdate?.(u);
+}
+
 /* ---- frame ---- */
 function shell() {
   const win = here();
@@ -102,6 +113,7 @@ function shell() {
       h('div', { class: 'brand' }, logo(), h('span', null, 'Shutter')),
       h('nav', { 'aria-label': t('nav.label') }, items),
       h('div', { class: 'gap', 'data-tauri-drag-region': true }),
+      fresh,
       h('div', { class: 'wc' }, wc('win.min', 'M0 5.5h10', () => win.minimize()), big, wc('win.close', 'm.5.5 9 9M9.5.5l-9 9', () => win.close(), 'close'))),
     live, root);
 }
@@ -130,13 +142,16 @@ async function boot() {
   app.cfg = await invoke('get_settings');
   await loadLang(app.cfg.lang);
   look();
+  app.update = await invoke('update_state');
   shell();
+  update(app.update);
   setup();
   app.go('home');
   reload();
   sync();
   const win = here();
   win.listen('changed', () => { reload(); sync(); });
+  win.listen('update', (e) => update(e.payload));
   win.listen('edit', (e) => app.edit(e.payload));
   win.listen('settings', async () => {
     const old = app.cfg.lang;
@@ -144,6 +159,7 @@ async function boot() {
     if (app.cfg.lang === old) return;
     await loadLang(app.cfg.lang);
     shell();
+    update(app.update);
     status = null;
     sync();
     app.go(name);
