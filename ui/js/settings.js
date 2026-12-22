@@ -118,7 +118,7 @@ export function settings() {
       group(null, line('url', 'https://ss.example.com'),
         set(t('share.key'), t(has ? 'share.key_there' : 'share.key_hint'), key, has && btn({ icon: 'x', tip: t('share.key_clear'), kind: 'ghost', onclick: () => putKey('') })),
         h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, t('share.test_title')), result), test),
-        on && sw('upload_auto', t('share.auto'), t('share.auto_hint'))),
+        on && set(t('share.auto'), t('share.auto_hint'), toggle(s().upload_auto, async (v) => { if (!v || await dialog({ title: t('share.auto_ask'), text: t('share.auto_risk'), ok: t('share.auto_on') })) await apply({ upload_auto: v }); show(tab); }, t('share.auto')))),
       group(t('share.other'), line('header', 'Authorization'), line('link', 'url')),
       h('div', { class: 'row' }, btn({ label: t('share.help'), icon: 'help', onclick: () => invoke('open_server_help').catch((e) => toast(e, 'err')) }))];
   }

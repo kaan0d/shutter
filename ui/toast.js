@@ -19,7 +19,7 @@ function panel() {
     busy = cmd === 'upload_path'; // stays open until the link is there
     if (busy) top.querySelector('b').textContent = t('share.sending');
     try {
-      const res = await invoke(cmd, { path: d.path });
+      const res = await invoke(cmd, { path: d.path, server: true });
       if (res === false) return;
       if (!done) return close();
       top.querySelector('b').textContent = t(done);

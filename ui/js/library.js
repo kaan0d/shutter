@@ -87,7 +87,7 @@ export function library(video) {
   let paneled = '';
   function panel(items) {
     side.hidden = !items.length;
-    const now = items.map((i) => i.path + i.time + (i.link ?? '')).join('|');
+    const now = items.map((i) => i.path + i.time + (i.link ?? i.shared)).join('|');
     if (now === paneled) return; // keep a playing video
     paneled = now;
     if (items.length > 1) {

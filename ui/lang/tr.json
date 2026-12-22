@@ -447,5 +447,12 @@
   "err.upload_full": "Sunucunun depolama alanı dolu.",
   "err.upload_answer": "Sunucu link göndermedi. Ayarlardaki linkin yerini kontrol et.",
   "err.upload_other": "Bu dosya ayarlardaki sunucuda değil, başka bir sunucuda.",
-  "err.upload_keep": "Bu sunucu Shutter ile silmeye izin vermiyor."
+  "err.upload_keep": "Bu sunucu Shutter ile silmeye izin vermiyor.",
+  "del.shared": "Sunucunda da var, linki bilen herkes açabilir.",
+  "del.both": "İkisinden de sil",
+  "del.here": "Yalnızca bilgisayardan",
+  "share.auto_ask": "Her ekran görüntüsü yüklensin mi?",
+  "share.auto_risk": "Ekrandaki şifreler, mesajlar ve banka sayfaları da sorulmadan sunucuna gider. Linki bilen herkes açabilir.",
+  "share.auto_on": "Aç",
+  "err.upload_old": "Yeni link kopyalandı, ama düzenlemeden önceki hali hâlâ sunucuda: {x}"
 }

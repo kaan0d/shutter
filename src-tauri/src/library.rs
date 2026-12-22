@@ -30,6 +30,8 @@ pub struct Item {
     h: u32,
     /// Its address on the user's server.
     link: Option<String>,
+    /// The server has this file, maybe as it was before an edit.
+    shared: bool,
 }
 
 #[derive(Serialize)]
@@ -77,6 +79,7 @@ pub fn library(app: AppHandle) -> Result<Library, String> {
                 w,
                 h,
                 link: links.of(&p),
+                shared: links.any(&p).is_some(),
             });
         }
     }
@@ -144,10 +147,14 @@ pub fn open_dir(app: AppHandle, video: bool) -> Result<(), String> {
     explorer(dir)
 }
 
-/// Moves a capture to the recycle bin.
+/// Moves a capture to the recycle bin; with `server` it is deleted there first.
 #[tauri::command(async)]
-pub fn delete_path(app: AppHandle, path: String) -> Result<(), String> {
-    trash::delete(own_file(&app, &path)?).map_err(|e| e.to_string())?;
+pub fn delete_path(app: AppHandle, path: String, server: bool) -> Result<(), String> {
+    let p = own_file(&app, &path)?;
+    if server {
+        crate::upload::unlink(&app, &p)?;
+    }
+    trash::delete(p).map_err(|e| e.to_string())?;
     ui::changed(&app);
     Ok(())
 }

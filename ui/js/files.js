@@ -18,7 +18,7 @@ export const act = {
   save: (it) => attempt(() => invoke('save_as', { path: it.path }), 'done.saved'),
   link: (it) => attempt(async () => { if (!it.link) toast(t('share.sending')); await invoke('upload_path', { path: it.path }); }, 'done.link'),
   async unlink(it) {
-    if (await dialog({ title: t('share.remove'), text: it.link, ok: t('share.remove_go'), danger: true })) await attempt(() => invoke('upload_remove', { path: it.path }), 'done.unlinked');
+    if (await dialog({ title: t('share.remove'), text: it.link ?? it.name, ok: t('share.remove_go'), danger: true })) await attempt(() => invoke('upload_remove', { path: it.path }), 'done.unlinked');
   },
   share: (it) => attempt(() => invoke('share_path', { path: it.path })),
   edit: (it) => app.edit(it.path),
@@ -33,9 +33,10 @@ export const act = {
   },
   async remove(items) {
     const one = items.length === 1;
-    const yes = await dialog({ title: one ? t('del.one') : t('del.many', items.length), text: one ? items[0].name : t('del.hint'), ok: t('act.delete'), danger: true });
+    const shared = items.some((it) => it.shared);
+    const yes = await dialog({ title: one ? t('del.one') : t('del.many', items.length), text: shared ? t('del.shared') : one ? items[0].name : t('del.hint'), ok: t(shared ? 'del.both' : 'act.delete'), extra: shared && t('del.here'), danger: true });
     if (!yes) return;
-    await attempt(async () => { for (const it of items) await invoke('delete_path', { path: it.path }); }, 'done.deleted');
+    await attempt(async () => { for (const it of items) await invoke('delete_path', { path: it.path, server: shared && yes !== 'extra' }); }, 'done.deleted');
     app.reload();
   },
 };
@@ -51,7 +52,7 @@ export function fileMenu(e, it) {
     { icon: 'copy', label: t('act.copy'), key: 'Ctrl+C', run: () => act.copy(it) },
     canEdit(it) && { icon: 'ocr', label: t('act.text'), run: () => act.text(it) },
     canLink(it) && { icon: 'link', label: t(it.link ? 'act.copy_link' : 'act.link'), run: () => act.link(it) },
-    it.link && { icon: 'unlink', label: t('share.remove_go'), run: () => act.unlink(it) },
+    it.shared && { icon: 'unlink', label: t('share.remove_go'), run: () => act.unlink(it) },
     { icon: 'save', label: t('act.save_as'), run: () => act.save(it) },
     { icon: 'share', label: t('act.share'), run: () => act.share(it) },
     null,

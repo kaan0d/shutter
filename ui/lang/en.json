@@ -447,5 +447,12 @@
   "err.upload_full": "The storage of the server is full.",
   "err.upload_answer": "The server answered without a link. Check the place of the link in the settings.",
   "err.upload_other": "This file is on another server than the one in the settings.",
-  "err.upload_keep": "This server does not let Shutter delete files."
+  "err.upload_keep": "This server does not let Shutter delete files.",
+  "del.shared": "It is also on your server, where anyone with the link can open it.",
+  "del.both": "Delete here and there",
+  "del.here": "Only on this computer",
+  "share.auto_ask": "Upload every screenshot?",
+  "share.auto_risk": "Passwords, messages and bank pages on the screen go to your server too, without asking. Anyone with the link can open them.",
+  "share.auto_on": "Turn on",
+  "err.upload_old": "The new link is copied, but the version from before the edit is still on the server: {x}"
 }

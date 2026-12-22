@@ -6,7 +6,7 @@ use std::io::Write;
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::UNIX_EPOCH;
 
@@ -51,7 +51,8 @@ fn secret_line(header: &str, key: &str) -> String {
 fn curl(s: &Settings, dir: &Path, args: &[&str], url: &Url) -> Result<(u16, String), String> {
     let mut c = setup::system("curl.exe");
     c.current_dir(dir)
-        .args(["-sS", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60", "-w", "\n%{http_code}", "-K", "-"])
+        // -q: no .curlrc, which could switch off the certificate check
+        .args(["-q", "-sS", "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60", "-w", "\n%{http_code}", "-K", "-"])
         .args(args)
         .arg(url.as_str())
         .stdin(Stdio::piped())
@@ -167,6 +168,11 @@ impl Links {
         self.0.get(&*p.to_string_lossy()).filter(|l| l.time == time(p)).map(|l| l.url.clone())
     }
 
+    /// The link of a file that may have changed since: the server still has the older picture.
+    pub fn any(&self, p: &Path) -> Option<String> {
+        self.0.get(&*p.to_string_lossy()).map(|l| l.url.clone())
+    }
+
     /// Changes the list on disk; one at a time.
     fn change(work: impl FnOnce(&mut BTreeMap<String, Link>)) {
         static ONE: Mutex<()> = Mutex::new(());
@@ -181,6 +187,7 @@ impl Links {
     }
 
     pub fn renamed(from: &Path, to: &Path) {
+        let _one = one();
         Links::change(|all| {
             if let Some(l) = all.remove(&*from.to_string_lossy()) {
                 all.insert(to.to_string_lossy().into(), l);
@@ -189,20 +196,42 @@ impl Links {
     }
 }
 
-/// Puts the link of `p` on the clipboard; the file is sent when it has none yet.
+/// One upload, removal or rename at a time: a file deleted while it is being sent must not stay
+/// on the server.
+fn one() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Puts the link of `p` on the clipboard; the file is sent when it has none yet. The older picture
+/// of an edited file is deleted, it may show what was made unreadable since.
 pub fn link(app: &AppHandle, p: &Path) -> Result<String, String> {
+    let _one = one();
+    let mut old = None;
     let url = match Links::load().of(p) {
         Some(url) => url,
         None => {
-            let time = time(p);
-            let url = send(&ui::settings(app), p)?;
+            let (s, time) = (ui::settings(app), time(p));
+            let url = send(&s, p)?;
+            old = Links::load().any(p).filter(|o| delete(&s, o).is_err());
             Links::change(|all| drop(all.insert(p.to_string_lossy().into(), Link { url: url.clone(), time })));
             ui::changed(app);
             url
         }
     };
     arboard::Clipboard::new().and_then(|mut c| c.set_text(&url)).map_err(|_| t("err.clipboard"))?;
-    Ok(url)
+    old.map_or(Ok(url), |o| Err(tx("err.upload_old", o)))
+}
+
+/// Deletes the file on the server, if it is there.
+pub fn unlink(app: &AppHandle, p: &Path) -> Result<(), String> {
+    let _one = one();
+    if let Some(url) = Links::load().any(p) {
+        delete(&ui::settings(app), &url)?;
+        Links::change(|all| drop(all.remove(&*p.to_string_lossy())));
+        ui::changed(app);
+    }
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -212,13 +241,7 @@ pub fn upload_path(app: AppHandle, path: String) -> Result<String, String> {
 
 #[tauri::command(async)]
 pub fn upload_remove(app: AppHandle, path: String) -> Result<(), String> {
-    let p = own_file(&app, &path)?;
-    if let Some(url) = Links::load().of(&p) {
-        delete(&ui::settings(&app), &url)?;
-        Links::change(|all| drop(all.remove(&*p.to_string_lossy())));
-        ui::changed(&app);
-    }
-    Ok(())
+    unlink(&app, &own_file(&app, &path)?)
 }
 
 /// Sends a small picture and deletes it again. False when it could not be deleted.
