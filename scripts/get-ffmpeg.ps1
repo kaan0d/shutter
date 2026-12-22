@@ -1,7 +1,9 @@
 # Downloads the pinned LGPL ffmpeg build (has libopenh264) to %LOCALAPPDATA%\shutter\ffmpeg\ffmpeg.exe.
+# Pin only month-end builds: BtbN deletes the other daily ones after about two weeks.
 $ErrorActionPreference = 'Stop'
-$url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-20-13-08/ffmpeg-n8.1.3-18-g46d899d7a0-win64-lgpl-8.1.zip'
-$sha = '26634a5e06429c4f51ed08ba518923f928c5e4a49ed0ee62f701e035227b91a7'
+$ProgressPreference = 'SilentlyContinue' # the progress bar makes PowerShell 5.1 downloads very slow
+$url = 'https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-n8.1.3-27-g8dca1586f4-win64-lgpl-8.1.zip'
+$sha = 'd4c2a42673917b4a97104a3e9f082729a9730796b98664e37c0b7eba6c6c613d'
 $dir = Join-Path $env:LOCALAPPDATA 'shutter\ffmpeg'
 New-Item -ItemType Directory -Force $dir | Out-Null
 $zip = Join-Path $env:TEMP 'shutter-ffmpeg.zip'
