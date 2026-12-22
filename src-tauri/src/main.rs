@@ -5,6 +5,7 @@ mod capture;
 mod i18n;
 mod library;
 mod ocr;
+mod ppocr;
 mod scroll;
 mod ui;
 mod win;

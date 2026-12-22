@@ -1,11 +1,12 @@
-//! Text in pictures, read by the OCR that is part of Windows. Nothing leaves the computer.
+//! Text in pictures, read by the PP-OCR models when they are installed, else by the OCR that is
+//! part of Windows. Nothing leaves the computer.
 
 use image::{DynamicImage, GrayImage, Luma, imageops};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
-use crate::i18n::t;
+use crate::{i18n::t, ppocr};
 
 /// Screen text is small for the engine: it reads twice the size better.
 const ZOOM: u32 = 2;
@@ -20,8 +21,22 @@ fn engine() -> Option<OcrEngine> {
     })
 }
 
+/// Rows that are read at once with the models.
+const PART: u32 = 2000;
+
 /// The lines of text in `img`, top to bottom; empty when there are none.
 pub fn read(img: &DynamicImage) -> Result<String, String> {
+    let Some(engine) = ppocr::Engine::load() else { return read_windows(img) };
+    let (gray, img) = (img.to_luma8(), img.to_rgb8());
+    let mut out = Vec::new();
+    for (y, h) in bands(&gray, PART) {
+        let part = imageops::crop_imm(&img, 0, y, img.width(), h).to_image();
+        out.extend(in_rows(engine.pieces(&part).map_err(|e| e.to_string())?));
+    }
+    Ok(out.join("\r\n"))
+}
+
+fn read_windows(img: &DynamicImage) -> Result<String, String> {
     let engine = engine().ok_or_else(|| t("err.ocr_language"))?;
     let max = OcrEngine::MaxImageDimension().map_err(|e| e.to_string())?;
     let gray = img.to_luma8();
@@ -57,12 +72,12 @@ fn lines(engine: &OcrEngine, page: &GrayImage) -> windows::core::Result<Vec<Stri
 }
 
 /// What the engine calls a line. In a table that is one cell.
-struct Piece {
-    text: String,
-    left: f32,
-    top: f32,
-    right: f32,
-    bottom: f32,
+pub struct Piece {
+    pub text: String,
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
 }
 
 impl Piece {
@@ -72,7 +87,9 @@ impl Piece {
 
     fn beside(&self, o: &Piece) -> bool {
         let apart = (self.top + self.bottom - o.top - o.bottom).abs() / 2.0;
-        apart < self.height().max(o.height()) / 2.0 && (self.right <= o.left || o.right <= self.left)
+        // the boxes are a little larger than the text, so neighbours can overlap
+        let shared = self.right.min(o.right) - self.left.max(o.left);
+        apart < self.height().max(o.height()) / 2.0 && shared < self.height().min(o.height()) * 0.8
     }
 }
 
@@ -166,17 +183,24 @@ mod tests {
         assert!(in_rows(Vec::new()).is_empty());
     }
 
-    /// Skipped on a computer without an OCR language.
+    /// Both engines, as far as they are installed.
     #[test]
     fn reads_small_screen_text() {
-        if engine().is_none() {
-            return;
-        }
         let img = image::load_from_memory(include_bytes!("../testdata/ocr.png")).unwrap();
-        let text = read(&img).unwrap();
-        assert!(text.contains("nya 2026") && text.contains("Shutter reads text"), "{text}");
-        assert_eq!(text.lines().count(), 2, "{text}");
-        assert_eq!(read(&DynamicImage::new_luma8(300, 200)).unwrap(), "");
+        let mut ways: Vec<fn(&DynamicImage) -> Result<String, String>> = Vec::new();
+        if engine().is_some() {
+            ways.push(read_windows);
+        }
+        if ppocr::Engine::load().is_some() {
+            ways.push(read);
+        }
+        for read in ways {
+            let text = read(&img).unwrap();
+            assert!(text.contains("nya 2026") && text.contains("Shutter reads text"), "{text}");
+            assert_eq!(text.lines().count(), 2, "{text}");
+            assert_eq!(read(&DynamicImage::new_luma8(300, 200)).unwrap(), "");
+            assert_eq!(read(&DynamicImage::new_luma8(1, 1)).unwrap(), "");
+        }
     }
 
     /// Fewest edits that turn `a` into `b`, as (wanted, read) pairs; `None` is a missing or extra letter.
@@ -257,7 +281,8 @@ mod tests {
             }
         }
         let time = start.elapsed().as_millis() / cases.len() as u128;
-        println!("\nlanguage {}, {time} ms per picture", engine().unwrap().RecognizerLanguage().unwrap().LanguageTag().unwrap());
+        let models = ppocr::Engine::load().is_some();
+        println!("\n{}, {time} ms per picture", if models { "PP-OCR models" } else { "Windows OCR" });
         println!("group     letters wrong   words found   perfect");
         groups.sort_by_key(|g| g.0 == "all");
         for (name, [n, bad, words, found, all, good]) in groups {
