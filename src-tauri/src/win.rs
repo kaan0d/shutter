@@ -1,14 +1,23 @@
-//! The windows of other programs: what the picker can choose from. And starting with Windows.
+//! The windows of other programs: what the picker can choose from. And the app's own places in
+//! Windows: start with Windows, shortcuts, the list of installed programs.
+
+use std::path::Path;
 
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW};
+use windows::Win32::System::Com::{
+    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
+};
+use windows::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_DWORD, REG_SZ, RegDeleteKeyValueW, RegDeleteTreeW, RegSetKeyValueW,
+};
+use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowTextW, IsIconic, IsWindowVisible, SetForegroundWindow,
     WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, HSTRING, w};
+use windows::core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
 use crate::capture::{APP_NAME, MIN_SIDE, Rect};
 
@@ -73,19 +82,64 @@ pub fn list(skip: Option<isize>) -> Vec<Window> {
 }
 
 /// Adds or removes the app from the programs that start with Windows.
-pub fn set_autostart(on: bool) -> Result<(), String> {
+pub fn set_autostart(on: bool, exe: &Path) -> Result<(), String> {
     let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
     let name = HSTRING::from(APP_NAME);
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut value: Vec<u16> = format!("\"{}\" --hidden", exe.display()).encode_utf16().collect();
-    value.push(0);
+    if on {
+        return set_text(key, &name, &format!("\"{}\" --hidden", exe.display())).map_err(|e| e.message());
+    }
+    // SAFETY: plain call with valid strings.
+    let res = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, &name) };
+    if res == ERROR_SUCCESS || res == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(res.to_hresult().message()) }
+}
+
+fn set_text(key: PCWSTR, name: &HSTRING, text: &str) -> windows::core::Result<()> {
+    let value: Vec<u16> = text.encode_utf16().chain([0]).collect();
     // SAFETY: the data is `value`, zero-terminated, with its size in bytes.
-    let res = unsafe {
-        if on {
-            RegSetKeyValueW(HKEY_CURRENT_USER, key, &name, REG_SZ.0, Some(value.as_ptr().cast()), value.len() as u32 * 2)
-        } else {
-            RegDeleteKeyValueW(HKEY_CURRENT_USER, key, &name)
+    unsafe {
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, name, REG_SZ.0, Some(value.as_ptr().cast()), value.len() as u32 * 2).ok()
+    }
+}
+
+const UNINSTALL: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Shutter");
+
+/// Puts the app in the list of installed programs; `kb` is its size.
+pub fn register(home: &Path, exe: &Path, kb: u32) -> windows::core::Result<()> {
+    for (name, text) in [
+        ("DisplayName", "Shutter".into()),
+        ("DisplayVersion", env!("CARGO_PKG_VERSION").into()),
+        ("Publisher", "Shutter".into()),
+        ("DisplayIcon", exe.display().to_string()),
+        ("InstallLocation", home.display().to_string()),
+        ("UninstallString", format!("\"{}\" --uninstall", exe.display())),
+    ] {
+        set_text(UNINSTALL, &name.into(), &text)?;
+    }
+    for (name, n) in [("EstimatedSize", kb), ("NoModify", 1), ("NoRepair", 1)] {
+        // SAFETY: a DWORD value points to four bytes.
+        unsafe {
+            RegSetKeyValueW(HKEY_CURRENT_USER, UNINSTALL, &HSTRING::from(name), REG_DWORD.0, Some((&raw const n).cast()), 4)
+                .ok()?;
         }
-    };
-    if res == ERROR_SUCCESS || (!on && res == ERROR_FILE_NOT_FOUND) { Ok(()) } else { Err(res.to_hresult().message()) }
+    }
+    Ok(())
+}
+
+pub fn unregister() {
+    // SAFETY: deletes only our own key; a missing one is fine.
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, UNINSTALL);
+    }
+}
+
+/// Writes a shortcut file to `exe`.
+pub fn shortcut(link: &Path, exe: &Path) -> windows::core::Result<()> {
+    // SAFETY: COM is started on this thread first; the strings outlive the calls.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        l.SetPath(&HSTRING::from(exe))?;
+        l.SetWorkingDirectory(&HSTRING::from(exe.parent().unwrap_or(exe)))?;
+        l.cast::<IPersistFile>()?.Save(&HSTRING::from(link), true)
+    }
 }

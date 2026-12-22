@@ -7,6 +7,7 @@ mod library;
 mod ocr;
 mod ppocr;
 mod scroll;
+mod setup;
 mod ui;
 mod win;
 
@@ -111,8 +112,13 @@ fn quit(app: &AppHandle) {
 }
 
 fn main() {
+    let ctx = tauri::generate_context!();
+    if setup::wanted() {
+        return setup::run(ctx);
+    }
+    let quits = |args: &[String]| args.iter().any(|a| a == "--quit");
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| ui::show_main(app)))
+        .plugin(tauri_plugin_single_instance::init(move |app, args, _| if quits(&args) { quit(app) } else { ui::show_main(app) }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
@@ -201,7 +207,10 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
+        .setup(move |app| {
+            if quits(&std::env::args().collect::<Vec<_>>()) {
+                std::process::exit(0); // the setup asked, and nothing was running
+            }
             let handle = app.handle().clone();
             i18n::set(&ui::settings(&handle).lang);
             TrayIconBuilder::with_id(TRAY_ID)
@@ -247,7 +256,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(ctx)
         .expect("shutter failed to start");
     app.run(|_, ev| {
         // the app lives in the tray: closing the last picker must not end it

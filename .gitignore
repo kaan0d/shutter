@@ -1,3 +1,4 @@
 src-tauri/target/
+setup/target/
 src-tauri/gen/
 /development

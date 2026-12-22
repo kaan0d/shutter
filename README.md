@@ -14,9 +14,14 @@ Windows screen capture tool: screenshots, screen recordings and an image editor 
 
 ## Setup
 
+Run `shutter-setup.exe` (2.1 MB, no administrator rights). It copies the app to `%LOCALAPPDATA%\Programs\Shutter` and downloads ffmpeg (160 MB) and, if wanted, the text recognition models (30 MB). Running a newer one updates; Windows settings > Apps removes it. The file is not signed, so SmartScreen may warn.
+
+From source:
+
 ```
 scripts\get-ffmpeg.ps1      # once: pinned ffmpeg to %LOCALAPPDATA%\shutter\ffmpeg
 scripts\get-ocr.ps1         # once: text recognition models (31 MB) to %LOCALAPPDATA%\shutter\ocr
+scripts\build-setup.ps1     # release build packed into setup\target\release\shutter-setup.exe
 scripts\dev-restart.ps1     # stop old app, build, start
 cd src-tauri; cargo test    # unit tests + real captures with ffmpeg
 cargo test measure_ocr -- --ignored --nocapture   # OCR error rate
@@ -39,7 +44,9 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 
 ```
 src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, ocr.rs, ppocr.rs, win.rs,
+                 setup.rs (install, update, remove),
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
-ui/              index.html + js/ (main window), capture* and toast (overlays), lang/ (en, tr)
+setup/           packs the release build into the setup file
+ui/              index.html + js/ (main window), capture* and toast (overlays), setup.*, lang/ (en, tr)
 scripts/         ffmpeg and model download, dev restart, pictures of the OCR test set
 ```

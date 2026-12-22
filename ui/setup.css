@@ -1,0 +1,27 @@
+/* Setup window: the mark on the left is the progress display, its blades light up one by one. */
+body{display:grid;grid-template-columns:180px 1fr;background:var(--background);border:1px solid var(--border)}
+.mark{position:relative;display:grid;place-items:center;background:var(--surface-1);border-right:1px solid var(--border-subtle)}
+.mark *{pointer-events:none}
+.mark svg{width:88px;height:88px;color:var(--text-primary)}
+.mark path{transition:opacity 400ms cubic-bezier(.2,0,0,1)}
+.mark small{position:absolute;bottom:var(--s4);color:var(--text-muted);font-size:11px}
+.close{position:absolute;top:0;right:0;width:46px;height:36px;border:0;background:none;display:grid;place-items:center;color:var(--text-secondary)}
+.close:hover{background:#c42b1c;color:#fff}
+.close:focus-visible{outline-offset:-2px}
+main{display:flex;flex-direction:column;min-width:0;padding:40px var(--s6) var(--s5)}
+h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.015em}
+p{margin:6px 0 0;color:var(--text-secondary)}
+.opts{margin-top:var(--s5)}
+.opts label{display:flex;align-items:center;justify-content:space-between;gap:var(--s4);padding:10px 0;border-top:1px solid var(--border-subtle)}
+.opts label>span{min-width:0}
+.opts small{display:block;margin-top:1px;color:var(--text-muted);font-size:12px}
+.switch{appearance:none;flex:none;width:34px;height:20px;margin:0;border-radius:10px;background:var(--surface-3);border:1px solid var(--control-border);position:relative;transition:background var(--fast)}
+.switch::before{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--text-secondary);transition:transform var(--fast)}
+.switch:checked{background:var(--accent);border-color:var(--accent)}
+.switch:checked::before{transform:translateX(14px);background:var(--accent-foreground)}
+.track{height:4px;margin-top:var(--s6);border-radius:2px;background:var(--surface-3);overflow:hidden}
+.track i{display:block;height:100%;width:0;background:var(--accent);transition:width 200ms linear}
+.nums{display:flex;justify-content:space-between;margin-top:var(--s2);color:var(--text-muted);font-size:12px}
+footer{display:flex;align-items:center;gap:var(--s2);margin-top:auto}
+footer span{flex:1;min-width:0;color:var(--text-muted);font-size:12px}
+.bad{color:var(--error)}

@@ -398,7 +398,8 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, 
     }
     let old = ui::settings(&app);
     if s.autostart != old.autostart {
-        win::set_autostart(s.autostart).map_err(|e| tx("err.autostart", e))?;
+        let exe = std::env::current_exe().map_err(|e| tx("err.autostart", e))?;
+        win::set_autostart(s.autostart, &exe).map_err(|e| tx("err.autostart", e))?;
     }
     s.save()?;
     i18n::set(&s.lang);

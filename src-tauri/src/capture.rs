@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::audio::{self, Audio};
 use crate::i18n::{t, tx};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const APP_NAME: &str = "shutter";
 /// Smallest captured side in physical pixels.
 pub const MIN_SIDE: u32 = 64;
@@ -328,16 +328,21 @@ pub fn ffmpeg_exe() -> PathBuf {
 pub enum Known {
     Videos,
     Pictures,
+    /// The programs in the start menu.
+    Programs,
+    Desktop,
 }
 
-fn known_dir(k: Known) -> PathBuf {
+pub fn known_dir(k: Known) -> PathBuf {
     use windows::Win32::System::Com::CoTaskMemFree;
     use windows::Win32::UI::Shell::{
-        FOLDERID_Pictures, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
+        FOLDERID_Desktop, FOLDERID_Pictures, FOLDERID_Programs, FOLDERID_Videos, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
     };
     let (id, fallback) = match k {
         Known::Videos => (&FOLDERID_Videos, "Videos"),
         Known::Pictures => (&FOLDERID_Pictures, "Pictures"),
+        Known::Programs => (&FOLDERID_Programs, r"AppData\Roaming\Microsoft\Windows\Start Menu\Programs"),
+        Known::Desktop => (&FOLDERID_Desktop, "Desktop"),
     };
     // SAFETY: the returned buffer is copied and then freed as the API requires.
     let known = unsafe {
@@ -615,7 +620,7 @@ fn job() -> Option<usize> {
     })
 }
 
-fn join_job(child: &Child) {
+pub fn join_job(child: &Child) {
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::System::JobObjects::AssignProcessToJobObject;
     if let Some(j) = job() {
