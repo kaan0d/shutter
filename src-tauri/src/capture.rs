@@ -501,32 +501,11 @@ pub fn shot_args(r: Rect, cursor: bool, jpg: Option<u8>, out: &Path) -> Vec<OsSt
     a
 }
 
-/// Where the control bar goes: outside the red frame, below the area, else above, right, left.
-/// `bounds` is the screen the area is on; None when it fits nowhere.
-pub fn place_bar(region: Rect, bar: (u32, u32), bounds: Rect) -> Option<(i32, i32)> {
-    let gap = (FRAME_GAP + FRAME_W + 8) as i32;
-    let (bw, bh) = (bar.0 as i32, bar.1 as i32);
-    let cx = (region.x + region.w as i32 / 2 - bw / 2)
-        .clamp(bounds.x, (bounds.right() - bw).max(bounds.x));
-    let cy = region.y;
-    let cands = [
-        (cx, region.bottom() + gap),
-        (cx, region.y - gap - bh),
-        (region.right() + gap, cy),
-        (region.x - gap - bw, cy),
-    ];
-    cands.into_iter().find(|&(x, y)| {
-        x >= bounds.x && y >= bounds.y && x + bw <= bounds.right() && y + bh <= bounds.bottom()
-    })
-}
-
-/// Fallback when the bar fits outside nowhere (a whole-screen recording): bottom centre inside
-/// the area. The bar window is excluded from capture, so it does not show up in the video.
-pub fn place_bar_inside(region: Rect, bar: (u32, u32)) -> (i32, i32) {
-    let (bw, bh) = (bar.0 as i32, bar.1 as i32);
-    let x = (region.x + (region.w as i32 - bw) / 2).max(region.x);
-    let y = (region.bottom() - bh - 24).max(region.y);
-    (x, y)
+/// Where the control bar goes: bottom centre of `work`, the screen without the taskbar. It is
+/// excluded from capture, so it may lie over the recorded area.
+pub fn place_bar(work: Rect, (w, h): (u32, u32), gap: i32) -> (i32, i32) {
+    let x = work.x + (work.w as i32 - w as i32) / 2;
+    (x.max(work.x), (work.bottom() - h as i32 - gap).max(work.y))
 }
 
 /// The red frame's window: `r` grown by gap and thickness on every side, and the hole (relative
@@ -1076,24 +1055,10 @@ mod tests {
     }
 
     #[test]
-    fn bar_stays_outside_the_frame_and_inside_the_screen() {
-        let screen = R(0, 0, 1920, 1080);
-        let bar = (300, 48);
-        let region = R(500, 300, 640, 360);
-        assert_eq!(place_bar(region, bar, screen), Some((670, 673)));
-        let low = R(500, 700, 640, 340);
-        let (_, y) = place_bar(low, bar, screen).unwrap();
-        assert!(y + 48 <= 700 - (FRAME_GAP + FRAME_W) as i32);
-        assert_eq!(place_bar(screen, bar, screen), None);
-        let tall = R(0, 0, 400, 1080);
-        for r in [region, low, tall] {
-            let (x, y) = place_bar(r, bar, screen).unwrap();
-            let (outer, _) = frame_window(r);
-            let overlap = x < outer.right() && x + 300 > outer.x && y < outer.bottom() && y + 48 > outer.y;
-            assert!(!overlap, "{r:?}");
-        }
-        let (x, y) = place_bar_inside(screen, bar);
-        assert!(x >= 0 && y >= 0 && x + 300 <= 1920 && y + 48 <= 1080);
+    fn bar_sits_above_the_taskbar() {
+        assert_eq!(place_bar(R(0, 0, 1920, 1032), (460, 48), 16), (730, 968));
+        assert_eq!(place_bar(R(-1280, 40, 1280, 984), (460, 48), 16), (-870, 960));
+        assert_eq!(place_bar(R(0, 0, 400, 40), (460, 48), 16), (0, 0), "never off the top left");
     }
 
     #[test]

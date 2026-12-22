@@ -39,7 +39,7 @@ const CLICK: &str = "capture-click";
 const CAM_SIZE: (f64, f64) = (240.0, 180.0);
 const CLICK_SIZE: f64 = 64.0;
 /// Control bar size in CSS pixels.
-const BAR_SIZE: (f64, f64) = (400.0, 48.0);
+const BAR_SIZE: (f64, f64) = (480.0, 48.0);
 /// Below this much free space a running recording is stopped (bytes).
 const STOP_FREE: u64 = 200 << 20;
 /// Time the compositor needs to drop the picker before a screenshot is taken.
@@ -90,6 +90,9 @@ impl CaptureState {
 #[derive(Serialize)]
 pub struct Status {
     secs: u64,
+    /// The recording ends by itself after this many seconds.
+    limit: u64,
+    bytes: u64,
     paused: bool,
     mic: bool,
     system: bool,
@@ -583,7 +586,7 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
 fn start_recording(app: &AppHandle, rect: Rect) {
     let mut s = settings(app);
     let screen = screen_of(app, rect);
-    let (bounds, scale) = screen.map_or((rect, 1.0), |m| (monitor_rect(&m), m.scale_factor()));
+    let scale = screen.map_or(1.0, |m| m.scale_factor());
     if s.webcam && !show_webcam(app, rect, scale) {
         s.webcam = false;
         warn(app, &t("err.webcam"), &t("err.webcam_hint"));
@@ -611,7 +614,7 @@ fn start_recording(app: &AppHandle, rect: Rect) {
         g.rec = Some(Active { rec, settings: s });
     }
     // nothing records without its indicator
-    if let Err(e) = show_indicators(app, rect, bounds, scale) {
+    if let Err(e) = show_indicators(app, rect, scale) {
         cancel(app);
         return fail(app, &e.to_string());
     }
@@ -682,7 +685,7 @@ fn show_clicks(app: AppHandle, rect: Rect, scale: f64) {
     });
 }
 
-fn show_indicators(app: &AppHandle, rect: Rect, bounds: Rect, scale: f64) -> tauri::Result<()> {
+fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()> {
     let (outer, hole) = capture::frame_window(rect);
     let frame = overlay_window(app, FRAME, "capture-frame.html")?;
     overlay(&frame, true);
@@ -691,10 +694,11 @@ fn show_indicators(app: &AppHandle, rect: Rect, bounds: Rect, scale: f64) -> tau
     let _ = frame.set_ignore_cursor_events(true);
 
     let size = ((BAR_SIZE.0 * scale).round() as u32, (BAR_SIZE.1 * scale).round() as u32);
-    let (x, y) = capture::place_bar(rect, size, bounds).unwrap_or_else(|| {
-        // an area over several screens: the middle of it may be between two of them
-        capture::place_bar_inside(capture::fit_rect(rect, bounds).unwrap_or(rect), size)
+    let work = screen_of(app, rect).map_or(rect, |m| {
+        let a = m.work_area();
+        Rect { x: a.position.x, y: a.position.y, w: a.size.width, h: a.size.height }
     });
+    let (x, y) = capture::place_bar(work, size, (TOAST_MARGIN * scale).round() as i32);
     let bar = overlay_window(app, BAR, "capture-bar.html")?;
     overlay(&bar, true);
     place(&bar, Rect { x, y, w: size.0, h: size.1 }, false);
@@ -853,6 +857,8 @@ pub fn capture_cancel(app: AppHandle) {
 pub fn capture_status(app: AppHandle) -> Option<Status> {
     state(&app).inner.lock().unwrap().rec.as_ref().map(|a| Status {
         secs: a.rec.elapsed().as_secs(),
+        limit: u64::from(a.settings.max_minutes) * 60,
+        bytes: a.rec.size(),
         paused: a.rec.paused(),
         mic: a.settings.mic,
         system: a.settings.system_audio,

@@ -26,6 +26,9 @@ html,body{background:transparent}
 .paused .dot{border-radius:1px;background:var(--warning);animation:none}
 @keyframes pulse{50%{opacity:.35}}
 .rec .state{font-weight:600;white-space:nowrap}
+.rec{cursor:move}
+.rec .dim{color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rec .dim[hidden]{display:none}
 .rec .time{font-variant-numeric:tabular-nums}
 .rec .src{flex:1;display:flex;gap:6px;color:var(--text-secondary)}
 .rec .src .icon{width:14px;height:14px}
