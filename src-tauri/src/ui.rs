@@ -392,6 +392,9 @@ pub fn picker_data(monitor: usize, app: AppHandle) -> Option<PickerData> {
 /// One hidden picker window per screen stays alive between captures, so showing it is instant:
 /// the page is already loaded and painted. Rebuilt when the number of screens changed.
 pub fn ensure_pickers(app: &AppHandle) -> tauri::Result<()> {
+    // a new capture right after the last one meets the rebuild that is still running
+    static BUILDING: Mutex<()> = Mutex::new(());
+    let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
     let n = app.available_monitors()?.len();
     let have = app.webview_windows().keys().filter(|l| l.starts_with(SEL_PREFIX)).count();
     if have == n {
