@@ -38,6 +38,16 @@ pub fn apply_hotkeys(app: &AppHandle) -> Vec<String> {
             }
         }
     }
+    // one message for all of them; Windows keeps some with the Win key for itself, that is no news
+    let taken: Vec<String> = s
+        .print_keys()
+        .into_iter()
+        .filter(|k| k.parse::<Shortcut>().is_ok_and(|sc| gs.register(sc).is_err()))
+        .filter(|k| !k.contains("Super"))
+        .collect();
+    if !taken.is_empty() {
+        failed.push(tx("err.key_taken", taken.join(", ")));
+    }
     failed
 }
 
@@ -127,6 +137,8 @@ fn main() {
                         ui::toggle_video(app);
                     } else if is(&s.pause_key) {
                         ui::toggle_pause(app);
+                    } else if sc.key == Code::PrintScreen {
+                        shot(None); // `print_any`: only the wanted ones are registered
                     }
                 })
                 .build(),

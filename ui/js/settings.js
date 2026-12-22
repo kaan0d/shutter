@@ -68,9 +68,10 @@ export function settings() {
       group(t('set.extras'), sw('webcam', t('rec.webcam'), t('set.webcam_hint')), sw('clicks', t('rec.clicks'), t('set.clicks_hint')), sw('show_bar', t('set.show_bar'), t('set.show_bar_hint')))],
     shortcuts: () => [
       group(null, ...KEYS.map(keyRow)),
+      printGroup(),
       h('div', { class: 'row' }, h('span', { class: 'muted fill' }, t('key.hint')), btn({ label: t('key.reset'), onclick: async () => {
         if (!(await dialog({ title: t('key.reset'), text: t('key.reset_hint'), ok: t('key.reset') }))) return;
-        await save(Object.fromEntries(KEYS.map((k) => [k, app.cfg.defaults[k]])));
+        await save(Object.fromEntries([...KEYS, 'print_any', 'print_skip'].map((k) => [k, app.cfg.defaults[k]])));
         show(tab);
       } }))],
     appearance: () => [
@@ -90,6 +91,25 @@ export function settings() {
     },
     about: () => [about(), h('div', { class: 'row' }, btn({ label: t('help.open'), icon: 'help', onclick: () => app.go('help') }))],
   };
+
+  /* PrintScreen with anything held, and the combinations that are left to other programs */
+  function printGroup() {
+    const on = s().print_any, skip = s().print_skip;
+    const held = new Set();
+    const put = async (list) => { await apply({ print_skip: list }); show(tab); };
+    const mod = (m) => {
+      const b = btn({ label: m === 'Super' ? 'Win' : m, kind: 'small', 'aria-pressed': 'false', onclick: () => {
+        held.delete(m) || held.add(m);
+        b.setAttribute('aria-pressed', String(held.has(m)));
+      } });
+      return b;
+    };
+    const mods = ['Ctrl', 'Alt', 'Shift', 'Super'];
+    return group('PrintScreen',
+      set(t('print.any'), t('print.any_hint'), toggle(on, async (v) => { await apply({ print_any: v }); show(tab); }, t('print.any'))),
+      on && set(t('print.skip'), t('print.skip_hint'), h('div', { class: 'skips' }, skip.length ? skip.map((k) => h('span', { class: 'skip' }, keys(k), btn({ icon: 'x', tip: t('print.remove'), kind: 'small ghost', onclick: () => put(skip.filter((o) => o !== k)) }))) : h('span', { class: 'muted' }, t('print.none')))),
+      on && set(t('print.add'), t('print.add_hint'), h('div', { class: 'skips add' }, mods.map(mod), keys('PrintScreen'), btn({ label: t('print.add_button'), kind: 'small primary', onclick: () => put([...skip, [...mods.filter((m) => held.has(m)), 'PrintScreen'].join('+')]) }))));
+  }
 
   function keyRow(key) {
     const label = t(`key.${key}`);
@@ -116,6 +136,8 @@ export function settings() {
       const c = combo(e);
       c ? put(c) : say(t('key.invalid'));
     });
+    // Windows reports PrintScreen only when it is let go
+    box.addEventListener('keyup', (e) => { if (e.code === 'PrintScreen' && box.dataset.on != null) put(combo(e)); });
     draw(s()[key]);
     return h('div', { class: 'set', 'data-key-row': key }, h('div', { class: 'fill' }, h('div', null, label), note), box, btn({ icon: 'x', tip: t('key.clear'), kind: 'ghost', onclick: () => put(''), disabled: !s()[key] }));
   }

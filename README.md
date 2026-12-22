@@ -9,7 +9,7 @@ Windows screen capture tool: screenshots, screen recordings and an image editor 
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details.
 - **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
-- **App:** tray menu, global shortcuts with conflict check, start with Windows, English and Turkish.
+- **App:** tray menu, global shortcuts with conflict check, PrintScreen with any held keys except the excluded ones, start with Windows, English and Turkish.
 
 ## Setup
 

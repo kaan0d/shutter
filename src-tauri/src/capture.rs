@@ -87,6 +87,10 @@ pub struct Settings {
     pub window_key: String,
     pub scroll_key: String,
     pub pause_key: String,
+    /// PrintScreen takes a screenshot whatever Ctrl, Alt, Shift or Win keys are held with it.
+    pub print_any: bool,
+    /// Combinations like "Alt+PrintScreen" that `print_any` leaves alone.
+    pub print_skip: Vec<String>,
     /// "auto" (language of Windows), "en" or "tr".
     pub lang: String,
     /// Start with Windows, in the tray.
@@ -116,6 +120,23 @@ pub const KINDS: [&str; 5] = ["region", "window", "monitor", "full", "scroll"];
 pub const VIDEO_EXTS: [&str; 3] = ["mp4", "webm", "gif"];
 pub const SHOT_EXTS: [&str; 3] = ["png", "jpg", "jpeg"];
 
+const MODS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Super"];
+
+/// The held keys of a PrintScreen shortcut, one bit each in the order of `MODS`; None for
+/// anything else.
+fn print_mods(combo: &str) -> Option<u8> {
+    let mut parts: Vec<&str> = combo.split('+').map(str::trim).collect();
+    if !parts.pop()?.eq_ignore_ascii_case("PrintScreen") {
+        return None;
+    }
+    parts.iter().try_fold(0, |bits, p| Some(bits | 1 << MODS.iter().position(|m| m.eq_ignore_ascii_case(p))?))
+}
+
+fn print_combo(mods: u8) -> String {
+    let held = MODS.iter().enumerate().filter(|(i, _)| mods >> i & 1 == 1).map(|(_, m)| *m);
+    held.chain(["PrintScreen"]).collect::<Vec<_>>().join("+")
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -137,6 +158,8 @@ impl Default for Settings {
             window_key: "Ctrl+Alt+W".into(),
             scroll_key: String::new(),
             pause_key: "Ctrl+Alt+P".into(),
+            print_any: false,
+            print_skip: Vec::new(),
             lang: "auto".into(),
             autostart: false,
             close_to_tray: true,
@@ -169,8 +192,24 @@ impl Settings {
         std::fs::write(data_dir().join("settings.json"), json).map_err(|e| e.to_string())
     }
 
+    /// The PrintScreen combinations `print_any` listens to: not the excluded ones, and not those
+    /// that are the shortcut of something else.
+    pub fn print_keys(&self) -> Vec<String> {
+        if !self.print_any {
+            return Vec::new();
+        }
+        let own = self.keys();
+        let taken: Vec<u8> =
+            self.print_skip.iter().chain(own).filter_map(|k| print_mods(k)).collect();
+        (0..16).filter(|m| !taken.contains(m)).map(print_combo).collect()
+    }
+
     pub fn normalized(mut self) -> Self {
         let d = Settings::default();
+        let mut skip: Vec<u8> = self.print_skip.iter().filter_map(|k| print_mods(k)).collect();
+        skip.sort_unstable();
+        skip.dedup();
+        self.print_skip = skip.into_iter().map(print_combo).collect();
         self.fps = match self.fps {
             0..=12 => 10,
             13..=22 => 15,
@@ -1072,6 +1111,22 @@ mod tests {
         std::fs::write(d.path().join("fixed.png"), b"x").unwrap();
         assert_eq!(unique_stem(d.path(), "fixed", "png"), "fixed-2");
         assert_eq!(unique_stem(d.path(), "fixed", "jpg"), "fixed");
+    }
+
+    #[test]
+    fn print_screen_listens_to_everything_but_the_excluded() {
+        let mut s = Settings { print_skip: vec!["shift+alt+printscreen".into(), "junk".into()], ..Settings::default() };
+        assert!(s.print_keys().is_empty(), "off by default");
+        s.print_any = true;
+        s.full_key = "Ctrl+PrintScreen".into();
+        let s = s.normalized();
+        assert_eq!(s.print_skip, ["Alt+Shift+PrintScreen"]);
+        let k = s.print_keys();
+        assert_eq!(k.len(), 14);
+        for on in ["PrintScreen", "Shift+PrintScreen", "Ctrl+Alt+Shift+Super+PrintScreen"] {
+            assert!(k.iter().any(|x| x == on), "{on}");
+        }
+        assert!(!k.iter().any(|x| x == "Alt+Shift+PrintScreen" || x == "Ctrl+PrintScreen"));
     }
 
     #[test]
