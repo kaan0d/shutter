@@ -48,7 +48,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 | Time to read a small area | about 0.4 s |
 | Setup file | 2.2 MB, CI fails above 5 MB |
 
-CI runs the tests with real ffmpeg captures, then installs the setup on a clean Windows machine, starts the app and quits it. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
+CI runs the tests with real ffmpeg captures (without sound, the machine has no audio device), then installs the setup on a clean Windows machine, starts the app and quits it. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
 
 ## Limits
 
