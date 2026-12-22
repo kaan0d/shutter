@@ -19,6 +19,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 - **Text (OCR):** drag over text on screen, or pick a saved picture, and the text goes to the clipboard. Runs PP-OCRv6 on Windows ML, offline.
 - **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot.
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
+- **Sharing:** sends a capture to your own server and copies the link, on a click or for every screenshot (off by default). The [server](server/README.md) is a small container for any Linux machine; other services with a similar upload address work too.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details. Videos can be trimmed.
 - **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
 - **App:** tray menu, global shortcuts with conflict check, PrintScreen with any held keys except the excluded ones, start with Windows, automatic updates, English and Turkish.
@@ -48,7 +49,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 | Time to read a small area | about 0.4 s |
 | Setup file | 2.2 MB, CI fails above 5 MB |
 
-CI runs the tests with real ffmpeg captures (without sound, the machine has no audio device), then installs the setup on a clean Windows machine, starts the app and quits it. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
+CI runs the tests with real ffmpeg captures (without sound, the machine has no audio device), then installs the setup on a clean Windows machine, starts the app and quits it. On Linux it installs the server with Docker as its guide says and uploads a picture over HTTPS. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
 
 ## Limits
 
@@ -65,8 +66,9 @@ CI runs the tests with real ffmpeg captures (without sound, the machine has no a
 
 ```
 src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, ocr.rs, ppocr.rs, win.rs,
-                 setup.rs (install, remove), update.rs,
+                 setup.rs (install, remove), update.rs, upload.rs (links),
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
+server/          the optional upload server (axum, Docker) and its installation guide
 setup/           packs the release build into the setup file
 ui/              index.html + js/ (main window), capture* and toast (overlays), setup.*, lang/ (en, tr)
 scripts/         ffmpeg and model download, setup build, dev restart, pictures of the OCR test set

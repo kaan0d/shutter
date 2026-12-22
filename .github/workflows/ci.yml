@@ -59,6 +59,43 @@ jobs:
           path: setup/target/release/shutter-setup.exe
           if-no-files-found: error
 
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Install it like the guide says and share a picture over HTTPS
+        run: |
+          sudo mkdir -p /opt/shutter/data
+          # the code of this commit instead of the one on main
+          sed "s|build: .*|build: $PWD|" compose.yml | sudo tee /opt/shutter/compose.yml > /dev/null
+          cd /opt/shutter
+          sudo chown 65532:65532 data
+          key=$(openssl rand -hex 32)
+          printf 'DOMAIN=localhost\nSHUTTER_KEY=%s\nCOMPOSE_PROFILES=caddy\n' "$key" | sudo tee .env > /dev/null
+          sudo chmod 600 .env
+          time sudo docker compose up -d --build
+          # Caddy signs localhost itself, so the certificate is not checked here
+          curl -ksS --retry 20 --retry-delay 1 --retry-all-errors --fail https://localhost
+          pic=$GITHUB_WORKSPACE/docs/home.png
+          url=$(curl -ksS --fail -H "Authorization: Bearer $key" -F "file=@$pic" https://localhost/upload | jq -r .url)
+          echo "$url"
+          curl -ksS --fail "$url" | cmp - "$pic"
+          sudo ls -l data
+          test "$(curl -ks -o /dev/null -w '%{http_code}' -F "file=@$pic" https://localhost/upload)" = 401
+          curl -ksS --fail -X DELETE -H "Authorization: Bearer $key" "$url"
+          test "$(curl -ks -o /dev/null -w '%{http_code}' "$url")" = 404
+          sudo docker image ls shutter-server
+          sudo docker compose down
+      - name: What the containers said
+        if: failure()
+        run: cd /opt/shutter && sudo docker compose logs
+
   # a computer that has never seen the app: real downloads, no build tools involved
   install:
     needs: test

@@ -19,7 +19,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
 
-  # HTTPS for a server without a web server: docker compose --profile caddy up -d
+  # HTTPS for a machine without a web server; runs when .env has COMPOSE_PROFILES=caddy
   caddy:
     image: caddy:2
     profiles: [caddy]
