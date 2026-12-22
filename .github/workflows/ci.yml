@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**', 'LICENSE', 'NOTICE']
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            src-tauri/target
+            setup/target
+          key: cargo-${{ hashFiles('**/Cargo.lock') }}
+      - uses: actions/cache@v6
+        id: parts
+        with:
+          path: ~/AppData/Local/shutter
+          key: parts-${{ hashFiles('scripts/get-*.ps1') }}
+      - name: Get ffmpeg and the text models
+        if: steps.parts.outputs.cache-hit != 'true'
+        run: |
+          scripts/get-ffmpeg.ps1
+          scripts/get-ocr.ps1
+      - name: Check the pages
+        shell: bash
+        run: for f in ui/*.js ui/js/*.js; do node --check "$f"; done
+      - name: Lint
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Test
+        working-directory: src-tauri
+        run: cargo test --locked
+      - name: Build the setup
+        run: scripts/build-setup.ps1
+      - name: The setup stays under 5 MB
+        run: if ((Get-Item setup/target/release/shutter-setup.exe).Length -gt 5MB) { throw 'too large' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shutter-setup
+          path: setup/target/release/shutter-setup.exe
+          if-no-files-found: error
+
+  # a computer that has never seen the app: real downloads, no build tools involved
+  install:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: shutter-setup
+      - name: Install, start and quit
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:LOCALAPPDATA\Programs\Shutter"
+          (Start-Process .\shutter-setup.exe -ArgumentList '--silent', '--hidden' -PassThru).WaitForExit()
+          Start-Sleep 10
+          & "$dir\ffmpeg\ffmpeg.exe" -hide_banner -version | Select-Object -First 1
+          if ($LASTEXITCODE) { throw 'ffmpeg does not run' }
+          $app = Get-CimInstance Win32_Process -Filter "Name='shutter.exe'"
+          $app.CommandLine
+          if ($app.CommandLine -notlike '*--updated*') { throw 'the app does not run, or the setup failed' }
+          (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shutter').DisplayVersion
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Shutter.lnk")) { throw 'no shortcut' }
+          (Start-Process "$dir\shutter.exe" -ArgumentList '--quit' -PassThru).WaitForExit()
+          Start-Sleep 3
+          if (Get-Process shutter -ErrorAction SilentlyContinue) { throw 'the app did not quit' }

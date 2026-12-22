@@ -1,0 +1,37 @@
+# A tag like v0.3.0 becomes a release; installed copies find it by themselves.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: The tag is the version of the app
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" src-tauri/Cargo.toml
+      - uses: actions/download-artifact@v8
+        with:
+          name: shutter-setup
+      # proof that the file was built here; not available for private repositories
+      - uses: actions/attest-build-provenance@v4
+        if: ${{ !github.event.repository.private }}
+        with:
+          subject-path: shutter-setup.exe
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" shutter-setup.exe --verify-tag --generate-notes --title "Shutter ${GITHUB_REF_NAME#v}"
