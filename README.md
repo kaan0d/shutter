@@ -25,7 +25,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 
 ## Setup
 
-Run `shutter-setup.exe` (2.2 MB, no administrator rights). It installs into `%LOCALAPPDATA%\Programs\Shutter`: the app, ffmpeg (160 MB download) and, if wanted, the text recognition models (30 MB download). It looks for new releases on GitHub every 6 hours and installs them at the next start (can be switched off); Windows settings > Apps removes it. The file is not signed, so SmartScreen may warn.
+Download [`shutter-setup.exe`](https://github.com/kaan0d/shutter/releases/latest/download/shutter-setup.exe) and run it (2.2 MB, no administrator rights). It installs into `%LOCALAPPDATA%\Programs\Shutter`: the app, ffmpeg (160 MB download) and, if wanted, the text recognition models (30 MB download). It looks for new releases on GitHub every 6 hours and installs them at the next start (can be switched off); Windows settings > Apps removes it. The file is not signed, so SmartScreen may warn.
 
 From source:
 
