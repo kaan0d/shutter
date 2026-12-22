@@ -2,8 +2,8 @@
 //! control bar and a red frame while ffmpeg records. Positions and sizes are pure functions in
 //! `capture.rs`; this file only opens windows and moves them.
 //!
-//! The bar and the frame are also excluded from screen capture by Windows, so even when they
-//! have to sit over the recorded area (a whole-screen recording) they never reach the video.
+//! The bar is excluded from screen capture by Windows only while it is over the recorded area
+//! (a whole-screen recording): remote desktop programs do not show an excluded window either.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -15,13 +15,10 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{
-    CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE,
+    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -137,9 +134,10 @@ fn close_toasts(app: &AppHandle) {
 }
 
 /// Our own notification: a small card at the bottom right of the main screen. It never takes
-/// the focus, is kept out of screenshots, and goes away by itself (or on a click).
+/// the focus and goes away by itself (or on a click).
 fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&Path>) {
     let ms = if kind == "err" || path.is_some() { 9000 } else { 5000 };
+    let passing = kind == "info"; // shown while something is captured
     let css = if path.is_some() { PANEL_SIZE } else { TOAST_SIZE };
     let data = ToastData {
         kind,
@@ -164,7 +162,9 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
             let _ = w.destroy(); // a newer toast was asked for while this window was being built
             return;
         }
-        overlay(&w, true);
+        overlay(&w);
+        no_transitions(&w); // gone at once when the next capture closes it
+        hide_from_capture(&w, passing);
         if let Some(m) = app.primary_monitor().ok().flatten() {
             let k = m.scale_factor();
             let wa = m.work_area();
@@ -229,34 +229,22 @@ fn place(w: &WebviewWindow, r: Rect, activate: bool) {
     }
 }
 
-/// Keeps a click on the window from taking the focus and, with `hide`, the window out of
-/// screenshots and recordings.
-fn overlay(w: &WebviewWindow, hide: bool) {
+/// Keeps the window out of screenshots and recordings. Remote desktop programs (AnyDesk) do not
+/// show it either, so only for windows that may lie over a captured area.
+fn hide_from_capture(w: &WebviewWindow, hide: bool) {
     if let Some(h) = hwnd(w) {
-        // SAFETY: plain calls on a window this process owns; failing only leaves it capturable.
-        unsafe {
-            if hide {
-                let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
-            }
-            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
-        }
+        // SAFETY: a plain call on a window this process owns; failing only leaves it capturable.
+        let _ = unsafe { SetWindowDisplayAffinity(h, if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
     }
 }
 
-/// Cuts `hole` (relative to the window) out of the window's shape.
-fn punch(w: &WebviewWindow, size: (u32, u32), hole: Rect) {
+/// Keeps a click on the window from taking the focus.
+fn overlay(w: &WebviewWindow) {
     if let Some(h) = hwnd(w) {
-        // SAFETY: the regions are ours until SetWindowRgn takes the combined one; the two
-        // helpers are deleted here.
+        // SAFETY: plain calls on a window this process owns.
         unsafe {
-            let outer = CreateRectRgn(0, 0, size.0 as i32, size.1 as i32);
-            let inner = CreateRectRgn(hole.x, hole.y, hole.right(), hole.bottom());
-            let ring = CreateRectRgn(0, 0, 0, 0);
-            CombineRgn(Some(ring), Some(outer), Some(inner), RGN_DIFF);
-            let _ = DeleteObject(HGDIOBJ(outer.0));
-            let _ = DeleteObject(HGDIOBJ(inner.0));
-            SetWindowRgn(h, Some(ring), true);
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
         }
     }
 }
@@ -639,7 +627,7 @@ pub fn cam_state(ok: bool) {
 fn show_webcam(app: &AppHandle, rect: Rect, scale: f64) -> bool {
     CAM_STATE.store(0, Ordering::Relaxed);
     let Ok(w) = overlay_window(app, CAM, "capture-cam.html") else { return false };
-    overlay(&w, false);
+    overlay(&w);
     // never more than a third of the area
     let k = scale.min(f64::from(rect.w) / 3.0 / CAM_SIZE.0).min(f64::from(rect.h) / 3.0 / CAM_SIZE.1);
     let (cw, ch) = ((CAM_SIZE.0 * k) as u32, (CAM_SIZE.1 * k) as u32);
@@ -661,7 +649,7 @@ fn show_webcam(app: &AppHandle, rect: Rect, scale: f64) -> bool {
 fn show_clicks(app: AppHandle, rect: Rect, scale: f64) {
     std::thread::spawn(move || {
         let Ok(w) = overlay_window(&app, CLICK, "capture-click.html") else { return };
-        overlay(&w, false);
+        overlay(&w);
         no_transitions(&w);
         let _ = w.set_ignore_cursor_events(true);
         let side = (CLICK_SIZE * scale) as u32;
@@ -686,12 +674,10 @@ fn show_clicks(app: AppHandle, rect: Rect, scale: f64) {
 }
 
 fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()> {
-    let (outer, hole) = capture::frame_window(rect);
     let frame = overlay_window(app, FRAME, "capture-frame.html")?;
-    overlay(&frame, true);
-    place(&frame, outer, false);
-    punch(&frame, (outer.w, outer.h), hole);
-    let _ = frame.set_ignore_cursor_events(true);
+    overlay(&frame);
+    let _ = frame.set_ignore_cursor_events(true); // before `place`: it hides the window
+    place(&frame, capture::frame_window(rect), false);
 
     let size = ((BAR_SIZE.0 * scale).round() as u32, (BAR_SIZE.1 * scale).round() as u32);
     let work = screen_of(app, rect).map_or(rect, |m| {
@@ -700,8 +686,18 @@ fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()>
     });
     let (x, y) = capture::place_bar(work, size, (TOAST_MARGIN * scale).round() as i32);
     let bar = overlay_window(app, BAR, "capture-bar.html")?;
-    overlay(&bar, true);
-    place(&bar, Rect { x, y, w: size.0, h: size.1 }, false);
+    overlay(&bar);
+    let at = Rect { x, y, w: size.0, h: size.1 };
+    if !settings(app).show_bar {
+        hide_from_capture(&bar, capture::bar_in_area(at, rect));
+        let b = bar.clone();
+        bar.on_window_event(move |ev| {
+            if let tauri::WindowEvent::Moved(p) = ev {
+                hide_from_capture(&b, capture::bar_in_area(Rect { x: p.x, y: p.y, ..at }, rect));
+            }
+        });
+    }
+    place(&bar, at, false);
     Ok(())
 }
 

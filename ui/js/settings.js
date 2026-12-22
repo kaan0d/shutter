@@ -65,7 +65,7 @@ export function settings() {
         pick('video_format', t('set.video_format'), t('set.video_format_hint'), formats()),
         pick('max_minutes', t('set.max'), t('set.max_hint'), [...new Set([1, 2, 5, 10, 15, 20, 30, s().max_minutes])].sort((a, b) => a - b).map((n) => [n, t('unit.min', n)]), true)),
       group(t('set.sound'), sw('mic', t('rec.mic'), t('set.mic_hint')), sw('system_audio', t('rec.system'), t('set.system_hint'))),
-      group(t('set.extras'), sw('webcam', t('rec.webcam'), t('set.webcam_hint')), sw('clicks', t('rec.clicks'), t('set.clicks_hint')))],
+      group(t('set.extras'), sw('webcam', t('rec.webcam'), t('set.webcam_hint')), sw('clicks', t('rec.clicks'), t('set.clicks_hint')), sw('show_bar', t('set.show_bar'), t('set.show_bar_hint')))],
     shortcuts: () => [
       group(null, ...KEYS.map(keyRow)),
       h('div', { class: 'row' }, h('span', { class: 'muted fill' }, t('key.hint')), btn({ label: t('key.reset'), onclick: async () => {

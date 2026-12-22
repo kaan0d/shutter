@@ -104,6 +104,8 @@ pub struct Settings {
     pub webcam: bool,
     /// Show a ring where the mouse is clicked.
     pub clicks: bool,
+    /// Leaves the control bar visible to screen capture, so also to remote desktop programs.
+    pub show_bar: bool,
     /// "mp4", "webm" or "gif".
     pub video_format: String,
 }
@@ -145,6 +147,7 @@ impl Default for Settings {
             system_audio: false,
             webcam: false,
             clicks: false,
+            show_bar: false,
             video_format: "mp4".into(),
         }
     }
@@ -508,24 +511,18 @@ pub fn place_bar(work: Rect, (w, h): (u32, u32), gap: i32) -> (i32, i32) {
     (x.max(work.x), (work.bottom() - h as i32 - gap).max(work.y))
 }
 
-/// The red frame's window: `r` grown by gap and thickness on every side, and the hole (relative
-/// to that window) that is cut out so the window never covers the recorded area.
-pub fn frame_window(r: Rect) -> (Rect, Rect) {
-    let g = FRAME_GAP as i32;
-    let m = g + FRAME_W as i32;
-    let outer = Rect {
-        x: r.x - m,
-        y: r.y - m,
-        w: r.w + 2 * m as u32,
-        h: r.h + 2 * m as u32,
-    };
-    let hole = Rect {
-        x: FRAME_W as i32,
-        y: FRAME_W as i32,
-        w: r.w + 2 * g as u32,
-        h: r.h + 2 * g as u32,
-    };
-    (outer, hole)
+/// Whether the bar would get into a recording of `area`. The margin leaves time to hide a bar
+/// that is being dragged there.
+pub fn bar_in_area(bar: Rect, area: Rect) -> bool {
+    const M: i32 = 40;
+    bar.x < area.right() + M && bar.right() > area.x - M && bar.y < area.bottom() + M && bar.bottom() > area.y - M
+}
+
+/// The red frame's window: `r` grown by gap and thickness on every side. The page draws only the
+/// outermost `FRAME_W` pixels, so the recorded area stays free.
+pub fn frame_window(r: Rect) -> Rect {
+    let m = FRAME_GAP + FRAME_W;
+    Rect { x: r.x - m as i32, y: r.y - m as i32, w: r.w + 2 * m, h: r.h + 2 * m }
 }
 
 /// ffmpeg.exe is not DPI aware; without this gdigrab reads scaled coordinates.
@@ -1055,6 +1052,14 @@ mod tests {
     }
 
     #[test]
+    fn bar_is_hidden_only_over_the_area() {
+        let bar = R(730, 968, 460, 48);
+        assert!(bar_in_area(bar, R(0, 0, 1920, 1080)));
+        assert!(bar_in_area(bar, R(200, 200, 800, 740)), "close counts");
+        assert!(!bar_in_area(bar, R(200, 200, 800, 500)) && !bar_in_area(bar, R(1920, 0, 1920, 1080)));
+    }
+
+    #[test]
     fn bar_sits_above_the_taskbar() {
         assert_eq!(place_bar(R(0, 0, 1920, 1032), (460, 48), 16), (730, 968));
         assert_eq!(place_bar(R(-1280, 40, 1280, 984), (460, 48), 16), (-870, 960));
@@ -1063,13 +1068,7 @@ mod tests {
 
     #[test]
     fn frame_surrounds_the_area_without_touching_it() {
-        let r = R(100, 100, 640, 360);
-        let (outer, hole) = frame_window(r);
-        assert_eq!(outer, R(95, 95, 650, 370));
-        let (hx, hy) = (outer.x + hole.x, outer.y + hole.y);
-        assert_eq!((hx, hy), (97, 97));
-        assert_eq!(hx + hole.w as i32, r.right() + FRAME_GAP as i32);
-        assert_eq!(hy + hole.h as i32, r.bottom() + FRAME_GAP as i32);
+        assert_eq!(frame_window(R(100, 100, 640, 360)), R(95, 95, 650, 370));
     }
 
     /// Real capture, when ffmpeg is installed (skipped otherwise): a PNG, a 2 s MP4, a cancel.

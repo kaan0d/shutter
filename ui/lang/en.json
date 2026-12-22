@@ -195,6 +195,8 @@
   "set.system_hint": "Records what the speakers play.",
   "set.webcam_hint": "Your camera in the corner of the recording. You can drag it.",
   "set.clicks_hint": "A ring appears where you click.",
+  "set.show_bar": "Control bar visible in the video",
+  "set.show_bar_hint": "Needed to see the bar over AnyDesk and the like while the whole screen is recorded.",
   "set.shot_dir": "Screenshots folder",
   "set.video_dir": "Recordings folder",
   "set.choose": "Choose folder",

@@ -27,6 +27,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps.
+- While the control bar lies over the recorded area it is hidden from screen capture, so remote desktop programs do not show it either. A recording setting keeps it visible, then it is in the video too.
 - Recordings cannot be trimmed or edited. There is only a dark theme.
 
 ## Layout

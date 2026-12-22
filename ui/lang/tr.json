@@ -195,6 +195,8 @@
   "set.system_hint": "Hoparlörden çıkan sesi kaydeder.",
   "set.webcam_hint": "Kameran kaydın köşesinde görünür. Sürükleyebilirsin.",
   "set.clicks_hint": "Tıkladığın yerde bir halka belirir.",
+  "set.show_bar": "Kontrol çubuğu videoda görünsün",
+  "set.show_bar_hint": "Tüm ekran kaydedilirken çubuğu AnyDesk gibi uzak bağlantıda görmek için aç.",
   "set.shot_dir": "Ekran görüntüsü klasörü",
   "set.video_dir": "Kayıt klasörü",
   "set.choose": "Klasör seç",
