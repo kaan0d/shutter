@@ -120,6 +120,10 @@ pub struct Settings {
     pub show_bar: bool,
     /// "mp4", "webm" or "gif".
     pub video_format: String,
+    /// Sharing as a whole, then what may be sent and what goes by itself.
+    pub upload_on: bool,
+    pub upload_shots: bool,
+    pub upload_videos: bool,
     /// Server for links, see `upload.rs`; empty is off. The key is not in this file.
     pub upload_url: String,
     /// Name of the header that carries the key.
@@ -128,6 +132,8 @@ pub struct Settings {
     pub upload_link: String,
     /// Send every screenshot by itself.
     pub upload_auto: bool,
+    /// Send every recording by itself.
+    pub upload_auto_video: bool,
 }
 
 /// Ways to choose what is captured. "scroll" and "text" (copies the text
@@ -192,10 +198,14 @@ impl Default for Settings {
             clicks: false,
             show_bar: false,
             video_format: "mp4".into(),
+            upload_on: false,
+            upload_shots: true,
+            upload_videos: true,
             upload_url: String::new(),
             upload_header: "Authorization".into(),
             upload_link: "url".into(),
             upload_auto: false,
+            upload_auto_video: false,
         }
     }
 }
@@ -286,6 +296,16 @@ impl Settings {
             self.max_height = 0;
         }
         self
+    }
+
+    /// Whether a file of this kind may be sent to the user's server.
+    pub fn may_upload(&self, video: bool) -> bool {
+        self.upload_on && !self.upload_url.is_empty() && if video { self.upload_videos } else { self.upload_shots }
+    }
+
+    /// Whether it goes there without a click.
+    pub fn uploads_itself(&self, video: bool) -> bool {
+        self.may_upload(video) && if video { self.upload_auto_video } else { self.upload_auto }
     }
 
     fn keys_mut(&mut self) -> [&mut String; 8] {
@@ -1244,6 +1264,21 @@ mod tests {
             assert!(k.iter().any(|x| x == on), "{on}");
         }
         assert!(!k.iter().any(|x| x == "Alt+Shift+PrintScreen" || x == "Ctrl+PrintScreen"));
+    }
+
+    #[test]
+    fn every_part_of_sharing_can_be_off() {
+        let url = "https://ss.example.com".into();
+        let mut s = Settings { upload_url: url, upload_auto: true, upload_auto_video: true, ..Settings::default() };
+        assert!(!s.may_upload(false) && !s.may_upload(true) && !s.uploads_itself(false), "off by default");
+        s.upload_on = true;
+        assert!(s.uploads_itself(false) && s.uploads_itself(true));
+        s.upload_videos = false;
+        assert!(!s.may_upload(true) && !s.uploads_itself(true) && s.uploads_itself(false));
+        s.upload_auto = false;
+        assert!(s.may_upload(false) && !s.uploads_itself(false));
+        s.upload_url.clear();
+        assert!(!s.may_upload(false));
     }
 
     #[test]

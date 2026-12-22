@@ -412,7 +412,7 @@
   "done.unlinked": "Removed from the server",
   "share.intro": "Sends captures to your own server and copies the link. Anyone who has the link can see the file.",
   "share.url": "Server address",
-  "share.url_hint": "Must start with https://. Empty turns links off.",
+  "share.url_hint": "Must start with https://.",
   "share.key": "Secret key",
   "share.key_hint": "The key you chose on the server.",
   "share.key_there": "Stored in the Windows credential store. Type a new one to replace it.",
@@ -454,5 +454,15 @@
   "share.auto_ask": "Upload every screenshot?",
   "share.auto_risk": "Passwords, messages and bank pages on the screen go to your server too, without asking. Anyone with the link can open them.",
   "share.auto_on": "Turn on",
-  "err.upload_old": "The new link is copied, but the version from before the edit is still on the server: {x}"
+  "err.upload_old": "The new link is copied, but the version from before the edit is still on the server: {x}",
+  "share.on": "Share with a link",
+  "share.what": "What may be uploaded",
+  "share.shots_hint": "Shows the link button for screenshots.",
+  "share.videos_hint": "Shows the link button for videos and GIFs.",
+  "share.auto_video": "Upload every recording",
+  "share.auto_video_hint": "Each finished recording goes to your server at once.",
+  "share.auto_video_ask": "Upload every recording?",
+  "share.auto_video_risk": "Everything seen and heard in a recording goes to your server too, without asking. Anyone with the link can open it.",
+  "err.upload_off": "Uploading this kind of file is switched off: Settings, Sharing.",
+  "err.upload_type": "The server does not accept this kind of file."
 }

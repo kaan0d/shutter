@@ -6,7 +6,10 @@ const attempt = async (work, done) => {
     if ((await work()) !== false && done) toast(t(done));
   } catch (e) { toast(e, 'err'); }
 };
-export const canLink = (it) => !!(it.link || app.cfg.settings.upload_url);
+export const canLink = (it) => {
+  const s = app.cfg.settings;
+  return !!(it.link || (s.upload_on && s.upload_url && (it.video ? s.upload_videos : s.upload_shots)));
+};
 export const canEdit = (it) => !it.video;
 export const isGif = (it) => it.name.toLowerCase().endsWith('.gif');
 export const canTrim = (it) => it.video && !isGif(it);

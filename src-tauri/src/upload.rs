@@ -125,6 +125,7 @@ fn send(s: &Settings, file: &Path) -> Result<String, String> {
     match code {
         200..=299 => link_in(&body, &s.upload_link).ok_or_else(|| t("err.upload_answer")),
         401 | 403 => Err(t("err.upload_key")),
+        415 => Err(t("err.upload_type")),
         413 => Err(t("err.upload_big")),
         507 => Err(t("err.upload_full")),
         _ => Err(tx("err.upload", format!("HTTP {code}"))),
@@ -212,6 +213,9 @@ pub fn link(app: &AppHandle, p: &Path) -> Result<String, String> {
         Some(url) => url,
         None => {
             let (s, time) = (ui::settings(app), time(p));
+            if !s.may_upload(crate::library::is_video(p)) {
+                return Err(t("err.upload_off"));
+            }
             let url = send(&s, p)?;
             old = Links::load().any(p).filter(|o| delete(&s, o).is_err());
             Links::change(|all| drop(all.insert(p.to_string_lossy().into(), Link { url: url.clone(), time })));
@@ -221,6 +225,15 @@ pub fn link(app: &AppHandle, p: &Path) -> Result<String, String> {
     };
     arboard::Clipboard::new().and_then(|mut c| c.set_text(&url)).map_err(|_| t("err.clipboard"))?;
     old.map_or(Ok(url), |o| Err(tx("err.upload_old", o)))
+}
+
+/// For captures without a panel: sends the file if the user wants that for this kind.
+pub fn by_itself(app: &AppHandle, p: &Path) {
+    if ui::settings(app).uploads_itself(crate::library::is_video(p))
+        && let Err(e) = link(app, p)
+    {
+        ui::fail(app, &e);
+    }
 }
 
 /// Deletes the file on the server, if it is there.

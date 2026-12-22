@@ -95,6 +95,9 @@ export function settings() {
 
   /* The user's own server. The key goes to the credential store and never comes back to the page. */
   function sharing() {
+    const main = set(t('share.on'), t('share.intro'), toggle(s().upload_on, async (v) => { await apply({ upload_on: v }); show(tab); }, t('share.on')));
+    const help = h('div', { class: 'row' }, btn({ label: t('share.help'), icon: 'help', onclick: () => invoke('open_server_help').catch((e) => toast(e, 'err')) }));
+    if (!s().upload_on) return [group(null, main), help];
     const on = !!s().upload_url, has = app.cfg.upload_key;
     const line = (key, holder) => {
       const title = t(`share.${key}`);
@@ -104,6 +107,11 @@ export function settings() {
       try { await invoke('upload_key', { key }); app.cfg = await invoke('get_settings'); toast(t(key ? 'share.key_saved' : 'share.key_gone')); } catch (e) { toast(e, 'err'); }
       show(tab);
     };
+    const part = (key, name) => set(t(name), t(`share.${key}_hint`), toggle(s()[`upload_${key}`], async (v) => { await apply({ [`upload_${key}`]: v }); show(tab); }, t(name)));
+    const auto = (key, text) => set(t(`share.${text}`), t(`share.${text}_hint`), toggle(s()[key], async (v) => {
+      if (!v || await dialog({ title: t(`share.${text}_ask`), text: t(`share.${text}_risk`), ok: t('share.auto_on') })) await apply({ [key]: v });
+      show(tab);
+    }, t(`share.${text}`)));
     const key = h('input', { type: 'password', class: 'path', placeholder: has ? '••••••••••••' : '', autocomplete: 'off', 'aria-label': t('share.key'), onchange: () => key.value.trim() && putKey(key.value) });
     const result = h('small', { role: 'status' }, t('share.test_hint'));
     const test = btn({ label: t('share.test'), disabled: !on, onclick: async () => {
@@ -114,13 +122,11 @@ export function settings() {
       test.disabled = false;
     } });
     return [
-      h('p', { class: 'soft' }, t('share.intro')),
-      group(null, line('url', 'https://ss.example.com'),
+      group(null, main, line('url', 'https://ss.example.com'),
         set(t('share.key'), t(has ? 'share.key_there' : 'share.key_hint'), key, has && btn({ icon: 'x', tip: t('share.key_clear'), kind: 'ghost', onclick: () => putKey('') })),
-        h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, t('share.test_title')), result), test),
-        on && set(t('share.auto'), t('share.auto_hint'), toggle(s().upload_auto, async (v) => { if (!v || await dialog({ title: t('share.auto_ask'), text: t('share.auto_risk'), ok: t('share.auto_on') })) await apply({ upload_auto: v }); show(tab); }, t('share.auto')))),
-      group(t('share.other'), line('header', 'Authorization'), line('link', 'url')),
-      h('div', { class: 'row' }, btn({ label: t('share.help'), icon: 'help', onclick: () => invoke('open_server_help').catch((e) => toast(e, 'err')) }))];
+        h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, t('share.test_title')), result), test)),
+      group(t('share.what'), part('shots', 'nav.captures'), s().upload_shots && auto('upload_auto', 'auto'), part('videos', 'nav.recordings'), s().upload_videos && auto('upload_auto_video', 'auto_video')),
+      group(t('share.other'), line('header', 'Authorization'), line('link', 'url')), help];
   }
 
   /* What the updater is doing, kept current while the page is open */

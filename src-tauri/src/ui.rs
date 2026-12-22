@@ -153,8 +153,8 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
         title: title.into(),
         body: body.into(),
         video: path.is_some_and(library::is_video),
-        link: !settings(app).upload_url.is_empty(),
-        auto: settings(app).upload_auto && path.is_some_and(|p| !library::is_video(p)),
+        link: path.is_some_and(|p| settings(app).may_upload(library::is_video(p))),
+        auto: path.is_some_and(|p| settings(app).uploads_itself(library::is_video(p))),
         path: path.map(|p| p.to_string_lossy().into_owned()),
         ms,
     };
@@ -200,7 +200,7 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
     toast(app, "info", title, body, None);
 }
 
-fn fail(app: &AppHandle, msg: &str) {
+pub fn fail(app: &AppHandle, msg: &str) {
     eprintln!("shutter: {msg}");
     toast(app, "err", &t("toast.error"), msg, None);
 }
@@ -588,7 +588,10 @@ fn snap(app: &AppHandle) -> Result<(), String> {
     capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)?;
     changed(app);
     let _ = app.emit_to(BAR, "snapped", ());
-    if s.copy_shot { library::copy_image(&out).map_err(|_| t("err.clipboard")) } else { Ok(()) }
+    let copied = if s.copy_shot { library::copy_image(&out).map_err(|_| t("err.clipboard")) } else { Ok(()) };
+    let app = app.clone();
+    std::thread::spawn(move || crate::upload::by_itself(&app, &out));
+    copied
 }
 
 /// Copies the text on screen in `rect`; no file is made.
@@ -635,12 +638,7 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
                 if copied.is_err() {
                     fail(app, &t("err.clipboard"));
                 }
-                if s.upload_auto
-                    && !s.upload_url.is_empty()
-                    && let Err(e) = crate::upload::link(app, &out)
-                {
-                    fail(app, &e);
-                }
+                crate::upload::by_itself(app, &out);
             }
         }
         Err(e) => fail(app, &e),
@@ -845,10 +843,12 @@ fn finish(app: &AppHandle, why: Option<Why>) {
             });
             if let Some(n) = note {
                 toast(app, "err", &title, &n, None); // the file is there, but not as asked for
+                crate::upload::by_itself(app, &path);
             } else if why.is_some() || a.settings.notify {
                 toast(app, "ok", &title, &file_name(&path), Some(&path));
             } else {
                 close_toasts(app);
+                crate::upload::by_itself(app, &path);
             }
         }
         Err(e) => {

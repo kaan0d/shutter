@@ -412,7 +412,7 @@
   "done.unlinked": "Sunucudan kaldırıldı",
   "share.intro": "Yakalamaları kendi sunucuna gönderir ve linki kopyalar. Linki bilen herkes dosyayı görebilir.",
   "share.url": "Sunucu adresi",
-  "share.url_hint": "https:// ile başlamalı. Boş bırakırsan link özelliği kapanır.",
+  "share.url_hint": "https:// ile başlamalı.",
   "share.key": "Gizli anahtar",
   "share.key_hint": "Sunucuda belirlediğin anahtar.",
   "share.key_there": "Windows Kimlik Bilgileri içinde saklı. Değiştirmek için yenisini yaz.",
@@ -454,5 +454,15 @@
   "share.auto_ask": "Her ekran görüntüsü yüklensin mi?",
   "share.auto_risk": "Ekrandaki şifreler, mesajlar ve banka sayfaları da sorulmadan sunucuna gider. Linki bilen herkes açabilir.",
   "share.auto_on": "Aç",
-  "err.upload_old": "Yeni link kopyalandı, ama düzenlemeden önceki hali hâlâ sunucuda: {x}"
+  "err.upload_old": "Yeni link kopyalandı, ama düzenlemeden önceki hali hâlâ sunucuda: {x}",
+  "share.on": "Link ile paylaş",
+  "share.what": "Neler yüklenebilsin",
+  "share.shots_hint": "Ekran görüntülerinde link düğmesini gösterir.",
+  "share.videos_hint": "Video ve GIF dosyalarında link düğmesini gösterir.",
+  "share.auto_video": "Her kaydı yükle",
+  "share.auto_video_hint": "Biten her kayıt hemen sunucuna gider.",
+  "share.auto_video_ask": "Her kayıt yüklensin mi?",
+  "share.auto_video_risk": "Kayıtta görünen ve duyulan her şey sorulmadan sunucuna gider. Linki bilen herkes açabilir.",
+  "err.upload_off": "Bu tür dosyayı yükleme kapalı: Ayarlar, Paylaşım.",
+  "err.upload_type": "Sunucu bu tür dosyayı kabul etmiyor."
 }
