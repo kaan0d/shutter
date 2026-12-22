@@ -40,3 +40,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" shutter-setup.exe shutter-server.exe --verify-tag --generate-notes --title "Shutter ${GITHUB_REF_NAME#v}"
+
+  # the release before this one must find the new one on GitHub and install it by itself
+  update:
+    needs: release
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Update an installed copy
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $new = $env:GITHUB_REF_NAME.TrimStart('v')
+          $old = (gh release list --limit 2 --json tagName --jq '.[1].tagName')
+          if (-not $old) { 'first release, nothing to update'; exit 0 }
+          function Get-Installed { (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Shutter').DisplayVersion }
+          function Wait-Until($what, $seconds, $test) {
+            for ($i = 0; $i -lt $seconds; $i += 2) { if (& $test) { "$what after $i s"; return }; Start-Sleep 2 }
+            throw "not in time: $what"
+          }
+          gh release download $old --pattern shutter-setup.exe
+          (Start-Process .\shutter-setup.exe -ArgumentList '--silent', '--hidden' -PassThru).WaitForExit()
+          "installed $(Get-Installed)"
+          Wait-Until 'new version downloaded' 240 { Test-Path "$env:LOCALAPPDATA\shutter\update\ready.json" }
+          $exe = "$env:LOCALAPPDATA\Programs\Shutter\shutter.exe"
+          (Start-Process $exe -ArgumentList '--quit' -PassThru).WaitForExit()
+          Start-Sleep 3
+          Start-Process $exe -ArgumentList '--hidden'
+          Wait-Until "version $new installed" 120 { (Get-Installed) -eq $new }
+          Wait-Until 'new version runs' 60 { (Get-CimInstance Win32_Process -Filter "Name='shutter.exe'").CommandLine -like '*--updated*' }
