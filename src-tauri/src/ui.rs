@@ -328,7 +328,7 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
         close_toasts(&app);
         let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
         if kind == "full" || (kind == "monitor" && one_screen) {
-            match desktop(&app).and_then(|d| capture::fit_rect(d, d)) {
+            match desktop(&app).and_then(|d| fit(mode)(d, d)) {
                 Some(d) => go(&app, mode, &kind, d),
                 None => {
                     abort_select(&app);
@@ -343,6 +343,11 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
             fail(&app, &e.to_string());
         }
     });
+}
+
+/// Only a video has a smallest size.
+fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
+    if mode == Mode::Video { capture::fit_rect } else { capture::cut_rect }
 }
 
 /// The choice is made and nothing of ours is on screen any more: wait, then capture `rect`.
@@ -515,20 +520,21 @@ pub struct Pick {
 #[tauri::command]
 pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
     let all = desktop(&app).ok_or_else(|| t("err.screen"))?;
+    let mode = state(&app).inner.lock().unwrap().selecting.ok_or_else(|| t("err.no_pick"))?;
+    let fit = fit(mode);
     let rect = if pick.kind == "full" {
-        capture::fit_rect(all, all)
+        fit(all, all)
     } else if let Some(id) = pick.window {
         win::activate(id);
-        win::rect(id).and_then(|r| capture::fit_rect(r, all))
+        win::rect(id).and_then(|r| fit(r, all))
     } else {
         let monitors = app.available_monitors().map_err(|e| e.to_string())?;
         let m = monitors.get(pick.monitor).ok_or_else(|| t("err.screen"))?;
         let b = monitor_rect(m);
         let scale = capture::effective_scale(m.scale_factor(), b.w, pick.inner_w);
-        capture::fit_rect(capture::to_physical((b.x, b.y), scale, (pick.x, pick.y, pick.w, pick.h)), b)
+        fit(capture::to_physical((b.x, b.y), scale, (pick.x, pick.y, pick.w, pick.h)), b)
     };
     let rect = rect.ok_or_else(|| t("err.small"))?;
-    let mode = state(&app).inner.lock().unwrap().selecting.ok_or_else(|| t("err.no_pick"))?;
     close_pickers(&app);
     std::thread::spawn(move || go(&app, mode, &pick.kind, rect));
     Ok(())

@@ -467,17 +467,20 @@ pub fn effective_scale(reported: f64, monitor_w: u32, inner_css_w: f64) -> f64 {
     reported
 }
 
-/// `r` cut to `bounds`, sides even, at least `MIN_SIDE`; None when nothing usable is left.
-pub fn fit_rect(r: Rect, bounds: Rect) -> Option<Rect> {
+/// `r` cut to `bounds`; None when nothing is left. Screenshots have no smallest size.
+pub fn cut_rect(r: Rect, bounds: Rect) -> Option<Rect> {
     let x0 = r.x.max(bounds.x);
     let y0 = r.y.max(bounds.y);
     let x1 = r.right().min(bounds.right());
     let y1 = r.bottom().min(bounds.bottom());
-    if x1 <= x0 || y1 <= y0 {
-        return None;
-    }
-    let (w, h) = (even_down((x1 - x0) as u32), even_down((y1 - y0) as u32));
-    (w >= MIN_SIDE && h >= MIN_SIDE).then_some(Rect { x: x0, y: y0, w, h })
+    (x1 > x0 && y1 > y0).then(|| Rect { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32 })
+}
+
+/// `cut_rect` for a video: sides even, at least `MIN_SIDE`.
+pub fn fit_rect(r: Rect, bounds: Rect) -> Option<Rect> {
+    let r = cut_rect(r, bounds)?;
+    let (w, h) = (even_down(r.w), even_down(r.h));
+    (w >= MIN_SIDE && h >= MIN_SIDE).then_some(Rect { w, h, ..r })
 }
 
 /// Video bitrate (bit/s) for a quality: 0.07 (low), 0.15 (medium, keeps screen text readable),
@@ -1029,6 +1032,9 @@ mod tests {
         assert_eq!(fit_rect(R(2400, 0, 400, 100), screen), Some(R(2400, 0, 160, 100)));
         assert_eq!(fit_rect(R(0, 0, 63, 200), screen), None);
         assert_eq!(fit_rect(R(5000, 0, 200, 200), screen), None);
+        assert_eq!(cut_rect(R(10, 10, 1, 3), screen), Some(R(10, 10, 1, 3)));
+        assert_eq!(cut_rect(R(2559, 0, 9, 9), screen), Some(R(2559, 0, 1, 9)));
+        assert_eq!(cut_rect(R(10, 10, 0, 3), screen), None);
         let left = R(-1920, 0, 1920, 1080);
         assert_eq!(fit_rect(R(-1000, 100, 640, 360), left), Some(R(-1000, 100, 640, 360)));
     }

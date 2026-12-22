@@ -4,7 +4,9 @@
 import { btn, choice, h, here, icon, invoke, loadLang, t } from './js/core.js';
 
 const mon = Number(here().label.split('-').pop()) || 0;
-const MIN = 8; // css px: a click is not a box
+// css px: a click is not a box. A screenshot can be any size; where a click means something, or
+// for a video, a shaky click must not count as one.
+const least = () => (data.video || kind === 'scroll' ? 8 : Number.EPSILON);
 const KINDS = ['region', 'window', 'monitor', 'full', 'scroll', 'text'];
 const SHOT_ONLY = ['scroll', 'text'];
 const box = h('div', { id: 'box', hidden: true });
@@ -83,7 +85,7 @@ addEventListener('pointermove', (e) => {
   if (!data) return;
   if (from) {
     const r = between(from, { x: e.clientX, y: e.clientY });
-    if (r.w >= MIN || r.h >= MIN) draw(r);
+    if (r.w >= least() || r.h >= least()) draw(r);
     return;
   }
   const mine = kinds.contains(e.target);
@@ -102,7 +104,7 @@ addEventListener('pointerup', (e) => {
   const r = between(from, { x: e.clientX, y: e.clientY });
   from = null;
   lines.forEach((l) => { l.hidden = true; });
-  if (r.w < MIN || r.h < MIN) {
+  if (r.w < least() || r.h < least()) {
     if (kind === 'scroll' && over) return pick(over, { window: over.id });
     return draw(null);
   }
