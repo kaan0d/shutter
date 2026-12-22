@@ -57,16 +57,17 @@ fn grab(r: Rect) -> Option<RgbImage> {
     }))
 }
 
-/// One number per pixel row. The right edge is left out: a moving scroll bar lives there.
+/// One number per pixel row. The edges are left out: the see-through window border on the left,
+/// a moving scroll bar on the right.
 fn rows(img: &RgbImage) -> Vec<u64> {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let stride = img.width() as usize * 3;
-    let used = (img.width().saturating_sub(24).max(1)) as usize * 3;
+    let edge = if img.width() > 48 { 4 * 3..stride - 24 * 3 } else { 0..stride };
     img.as_raw()
         .chunks(stride)
         .map(|r| {
             let mut h = DefaultHasher::new();
-            r[..used].hash(&mut h);
+            r[edge.clone()].hash(&mut h);
             h.finish()
         })
         .collect()
@@ -154,14 +155,17 @@ pub fn run(r: Rect) -> Option<RgbImage> {
     // SAFETY: cursor calls with a valid pointer.
     unsafe {
         let _ = GetCursorPos(&mut back);
-        let _ = SetCursorPos(r.x + r.w as i32 / 2, r.y + r.h as i32 / 2);
         GetAsyncKeyState(VK_ESCAPE.0.into()); // forget an earlier press
     }
+    // SAFETY: a plain call. Repeated each step: a moved mouse would scroll something else.
+    let aim = || unsafe { SetCursorPos(r.x + r.w as i32 / 2, r.y + r.h as i32 / 2) };
+    let _ = aim();
     std::thread::sleep(SETTLE);
     let mut page = Page::new(grab(r)?);
     // a short area must not be scrolled past itself: a notch is about 100 px
     let notches = (r.h as i32 / 300).clamp(1, 4);
     for _ in 0..MAX_STEPS {
+        let _ = aim();
         wheel(notches);
         std::thread::sleep(SETTLE);
         // SAFETY: reads a key state.
@@ -186,7 +190,9 @@ mod tests {
     /// A tall page whose rows are all different, seen through a window with sticky bars.
     fn view(at: u32, h: u32, bars: u32) -> RgbImage {
         RgbImage::from_fn(60, h, |x, y| {
-            if y < bars || y >= h - bars {
+            if x == 0 {
+                image::Rgb([y as u8, 0, 0]) // window border: stands still
+            } else if y < bars || y >= h - bars {
                 image::Rgb([255, y.min(h - y) as u8, 9])
             } else {
                 let v = (at + y) * 37 + x;
@@ -204,7 +210,8 @@ mod tests {
             assert!(!p.add(&view(150, 200, bars)), "no movement ends it");
             assert_eq!(p.height(), 350);
             let whole = RgbImage::from_raw(60, 350, p.raw).unwrap();
-            assert!(whole == view(0, 350, bars), "bars {bars}");
+            let want = view(0, 350, bars);
+            assert!((0..350).all(|y| (1..60).all(|x| whole.get_pixel(x, y) == want.get_pixel(x, y))), "bars {bars}");
         }
     }
 

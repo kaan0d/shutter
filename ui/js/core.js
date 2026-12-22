@@ -205,7 +205,7 @@ export function menu(x, y, items) {
 export function dialog({ title, text, input, ok, danger, extra }) {
   return new Promise((done) => {
     const field = input != null && h('input', { type: 'text', value: input, spellcheck: 'false', 'aria-label': title });
-    const el = h('dialog', { 'aria-label': title }, h('form', { method: 'dialog', onsubmit: () => finish(field ? field.value.trim() || null : true) },
+    const el = h('dialog', { 'aria-label': title }, h('form', { method: 'dialog', onsubmit: (e) => { e.preventDefault(); finish(field ? field.value.trim() || null : true); } },
       h('h2', null, title), text && h('p', null, text), field,
       h('div', { class: 'row' },
         btn({ label: t('ui.cancel'), kind: 'ghost', onclick: () => finish(null) }),

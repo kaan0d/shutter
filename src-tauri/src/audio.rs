@@ -90,6 +90,20 @@ impl Source {
     }
 }
 
+fn frames(t: Duration) -> u64 {
+    t.as_micros() as u64 * u64::from(RATE) / 1_000_000
+}
+
+/// Speakers send nothing while they are quiet. The first sound after that was heard just now, so
+/// silence goes before it until the queue reaches `ahead`, the samples between the mix and now.
+fn place(queue: &mut VecDeque<i16>, ahead: usize) {
+    if !queue.is_empty() {
+        for _ in queue.len()..ahead {
+            queue.push_front(0);
+        }
+    }
+}
+
 /// Takes `n` samples from every queue and adds them up; a short queue counts as silence.
 fn mix(queues: &mut [&mut VecDeque<i16>], n: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(n * 2);
@@ -139,9 +153,13 @@ fn run(mut out: impl Write, mut sources: Vec<Source>, stop: &AtomicBool) -> std:
     while !stop.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(10));
         for s in &mut sources {
+            let idle = s.queue.is_empty();
             let _ = s.read(); // an unplugged device goes silent, the recording goes on
+            if idle {
+                place(&mut s.queue, (frames(t0.elapsed()) - written) as usize * 2);
+            }
         }
-        let due = t0.elapsed().saturating_sub(LAG).as_micros() as u64 * u64::from(RATE) / 1_000_000;
+        let due = frames(t0.elapsed().saturating_sub(LAG));
         let n = (due - written) as usize * 2;
         let mut queues: Vec<_> = sources.iter_mut().map(|s| &mut s.queue).collect();
         out.write_all(&mix(&mut queues, n))?;
@@ -181,5 +199,17 @@ mod tests {
             mix(&mut [&mut a, &mut b], 4).chunks(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
         assert_eq!(out, [50, i16::MAX, 5, 0]);
         assert!(a.is_empty() && b.is_empty());
+    }
+
+    #[test]
+    fn sound_after_a_quiet_time_lands_at_its_own_time() {
+        let mut q = VecDeque::from([7, 8]);
+        place(&mut q, 6);
+        assert_eq!(q, [0, 0, 0, 0, 7, 8]);
+        place(&mut q, 2);
+        assert_eq!(q.len(), 6, "nothing is taken away");
+        let mut quiet = VecDeque::new();
+        place(&mut quiet, 6);
+        assert!(quiet.is_empty());
     }
 }

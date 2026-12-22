@@ -92,6 +92,8 @@ select option{background:var(--surface-2)}
 .under label{color:var(--text-secondary)}
 .more{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2) var(--s3);margin-top:var(--s3)}
 .more label{display:flex;align-items:center;justify-content:space-between;gap:var(--s2);color:var(--text-secondary)}
+.more select{width:104px}
+.group+.row{margin-top:var(--s3)}
 .recent{margin-top:var(--s6)}
 .recent .head{margin-bottom:var(--s2);align-items:center}
 
@@ -131,6 +133,7 @@ button.tile{display:block;background:none}
 .details dl{display:grid;grid-template-columns:auto 1fr;gap:6px var(--s3);margin:var(--s4) 0 0;font-size:12px}
 .details dt{color:var(--text-muted)}
 .details dd{margin:0;text-align:right;overflow-wrap:anywhere;user-select:text}
+.details>.muted+.row{margin-top:var(--s3)}
 .details .main-acts{display:grid;grid-template-columns:1fr 1fr;gap:var(--s2)}
 .details .side-acts{display:flex;justify-content:space-between;margin-top:var(--s2)}
 .empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--s2);min-height:220px;padding:var(--s6);text-align:center;color:var(--text-secondary)}
@@ -203,5 +206,7 @@ dialog .row{justify-content:flex-end;margin-top:var(--s5)}
 .toast .icon{margin-top:1px}
 .toast.ok .icon{color:var(--success)} .toast.err .icon{color:var(--error)}
 .tip{position:fixed;z-index:50;padding:4px 8px;border:1px solid var(--border);border-radius:var(--r-sm);background:var(--surface-3);font-size:12px;pointer-events:none;display:flex;gap:var(--s2);white-space:nowrap}
-@media (max-width:1060px){nav button .icon{display:none}}
+@media (max-width:1060px){nav button .icon{display:none}
+  .items .file{grid-template-columns:64px minmax(0,1fr) 40px 84px 64px 104px;gap:var(--s2)}
+  .items .file.vid{grid-template-columns:64px minmax(0,1fr) 40px 84px 48px 64px 104px}}
 .nohints .hint{display:none}
