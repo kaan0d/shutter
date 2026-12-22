@@ -1,0 +1,356 @@
+//! Keeps the pictures and videos that Shutter sends and gives each one a link. Files are the only
+//! storage: no database, no accounts, one secret key.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use axum::extract::{DefaultBodyLimit, Multipart, Path as Name, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde_json::json;
+use tokio::io::AsyncWriteExt;
+use tower::ServiceExt;
+use tower_http::services::ServeFile;
+
+const NAME_LEN: usize = 12;
+const LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+const TYPES: [&str; 6] = ["png", "jpg", "gif", "webp", "mp4", "webm"];
+/// Uploads that never finished are removed after this.
+const STALE: Duration = Duration::from_secs(24 * 60 * 60);
+
+struct Config {
+    key: String,
+    /// What the links start with, without a slash at the end.
+    url: String,
+    data: PathBuf,
+    max_file: u64,
+    max_total: u64,
+    /// Files older than this are deleted; None keeps them.
+    keep: Option<Duration>,
+}
+
+impl Config {
+    fn from_env() -> Result<Config, String> {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+        let number = |name: &str, default: u64| match var(name) {
+            Some(v) => v.trim().parse::<u64>().map_err(|_| format!("{name} must be a whole number")),
+            None => Ok(default),
+        };
+        let key = var("SHUTTER_KEY").ok_or("SHUTTER_KEY is missing")?.trim().to_string();
+        if key.len() < 24 {
+            return Err("SHUTTER_KEY is too short, make one with: openssl rand -hex 32".into());
+        }
+        let url = var("SHUTTER_URL").ok_or("SHUTTER_URL is missing, for example https://ss.example.com")?;
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return Err("SHUTTER_URL must start with https://".into());
+        }
+        let days = number("SHUTTER_KEEP_DAYS", 0)?;
+        Ok(Config {
+            key,
+            url: url.trim().trim_end_matches('/').into(),
+            data: var("SHUTTER_DATA").unwrap_or_else(|| "/data".into()).into(),
+            max_file: number("SHUTTER_MAX_MB", 200)? << 20,
+            max_total: number("SHUTTER_MAX_TOTAL_MB", 10_240)? << 20,
+            keep: (days > 0).then(|| Duration::from_secs(days * 24 * 60 * 60)),
+        })
+    }
+
+    /// The key comes in `Authorization`, with or without "Bearer ". Takes the same time for every
+    /// wrong key of the same length.
+    fn allows(&self, headers: &HeaderMap) -> bool {
+        let given = headers.get(header::AUTHORIZATION).map(HeaderValue::as_bytes).unwrap_or_default();
+        let given = given.strip_prefix(b"Bearer ").unwrap_or(given);
+        let key = self.key.as_bytes();
+        given.len() == key.len() && given.iter().zip(key).fold(0, |all, (a, b)| all | (a ^ b)) == 0
+    }
+}
+
+type Shared = State<Arc<Config>>;
+
+fn no(code: StatusCode, why: &str) -> Response {
+    (code, Json(json!({ "error": why }))).into_response()
+}
+
+/// The type of a file from its first bytes; its name and what the sender says do not count.
+fn kind(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("webp"),
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some("mp4"),
+        [0x1a, 0x45, 0xdf, 0xa3, ..] => Some("webm"),
+        _ => None,
+    }
+}
+
+/// 12 random letters: about 71 bits, so links cannot be guessed.
+fn random_name() -> Result<String, getrandom::Error> {
+    let mut name = String::new();
+    while name.len() < NAME_LEN {
+        let mut b = [0u8; 1];
+        getrandom::fill(&mut b)?;
+        // 248 is the last multiple of 62: larger bytes would favour some letters
+        if b[0] < 248 {
+            name.push(LETTERS[b[0] as usize % 62] as char);
+        }
+    }
+    Ok(name)
+}
+
+/// Only names this server gives out, so no request can leave the folder.
+fn valid(name: &str) -> bool {
+    name.split_once('.').is_some_and(|(stem, ext)| {
+        stem.len() == NAME_LEN && stem.bytes().all(|c| c.is_ascii_alphanumeric()) && TYPES.contains(&ext)
+    })
+}
+
+fn used(dir: &Path) -> u64 {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum()
+}
+
+/// A file that is still coming in; gone when the upload breaks off.
+struct Part(PathBuf);
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn upload(State(c): Shared, headers: HeaderMap, form: Multipart) -> Response {
+    if !c.allows(&headers) {
+        return no(StatusCode::UNAUTHORIZED, "wrong key");
+    }
+    match store(&c, form).await {
+        Ok(name) => (StatusCode::CREATED, Json(json!({ "url": format!("{}/{name}", c.url) }))).into_response(),
+        Err((code, why)) => {
+            eprintln!("upload refused: {why}");
+            no(code, &why)
+        }
+    }
+}
+
+async fn store(c: &Config, mut form: Multipart) -> Result<String, (StatusCode, String)> {
+    let broken = |e: axum::extract::multipart::MultipartError| (StatusCode::BAD_REQUEST, e.body_text());
+    let disk = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write: {e}"));
+    let mut file = loop {
+        match form.next_field().await.map_err(broken)? {
+            Some(f) if f.name() == Some("file") => break f,
+            Some(_) => {}
+            None => return Err((StatusCode::BAD_REQUEST, "no field named file".into())),
+        }
+    };
+    let room = c.max_total.saturating_sub(used(&c.data));
+    let name = random_name().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let part = Part(c.data.join(format!("{name}.part")));
+    let mut out = tokio::fs::File::create(&part.0).await.map_err(disk)?;
+    let (mut size, mut head) = (0u64, Vec::new());
+    while let Some(bytes) = file.chunk().await.map_err(broken)? {
+        size += bytes.len() as u64;
+        if size > c.max_file {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, "the file is too large".into()));
+        }
+        if size > room {
+            return Err((StatusCode::INSUFFICIENT_STORAGE, "the storage limit is reached".into()));
+        }
+        if head.len() < 12 {
+            head.extend(bytes.iter().take(12));
+        }
+        out.write_all(&bytes).await.map_err(disk)?;
+    }
+    let ext = kind(&head).ok_or((StatusCode::UNSUPPORTED_MEDIA_TYPE, "only pictures and videos".to_string()))?;
+    out.sync_all().await.map_err(disk)?;
+    drop(out);
+    let name = format!("{name}.{ext}");
+    std::fs::rename(&part.0, c.data.join(&name)).map_err(disk)?;
+    Ok(name)
+}
+
+async fn show(State(c): Shared, Name(name): Name<String>, req: Request) -> Response {
+    if !valid(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(res) = ServeFile::new(c.data.join(name)).oneshot(req).await;
+    let mut res = res.into_response();
+    for (key, value) in [
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        // short, so that a deleted file does not live on in caches
+        (header::CACHE_CONTROL, "public, max-age=3600"),
+        (header::HeaderName::from_static("x-robots-tag"), "noindex"),
+    ] {
+        res.headers_mut().insert(key, HeaderValue::from_static(value));
+    }
+    res
+}
+
+async fn remove(State(c): Shared, Name(name): Name<String>, headers: HeaderMap) -> Response {
+    if !c.allows(&headers) {
+        return no(StatusCode::UNAUTHORIZED, "wrong key");
+    }
+    if !valid(&name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match std::fs::remove_file(c.data.join(name)) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => StatusCode::NOT_FOUND.into_response(),
+        Err(e) => no(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// Deletes files that are past their time. Anything this server did not write stays.
+fn clean(c: &Config, now: SystemTime) {
+    for f in std::fs::read_dir(&c.data).into_iter().flatten().flatten() {
+        let name = f.file_name().to_string_lossy().into_owned();
+        let part = name.strip_suffix(".part").is_some_and(|n| valid(&format!("{n}.png")));
+        let limit = if part { Some(STALE) } else { c.keep.filter(|_| valid(&name)) };
+        let age = f.metadata().and_then(|m| m.modified()).ok().and_then(|t| now.duration_since(t).ok());
+        if limit.zip(age).is_some_and(|(limit, age)| age > limit) {
+            let _ = std::fs::remove_file(f.path());
+        }
+    }
+}
+
+fn app(c: Arc<Config>) -> Router {
+    Router::new()
+        .route("/", get(|| async { "Shutter server\n" }))
+        .route("/upload", post(upload))
+        .route("/{name}", get(show).delete(remove))
+        .layer(DefaultBodyLimit::disable()) // `store` counts the bytes
+        .with_state(c)
+}
+
+async fn stop() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        // docker and systemd stop a program with this one
+        let mut term = signal(SignalKind::terminate()).expect("signal");
+        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+    }
+    #[cfg(not(unix))]
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+#[tokio::main]
+async fn main() -> Result<(), String> {
+    let c = Arc::new(Config::from_env()?);
+    let test = c.data.join(".write-test");
+    std::fs::write(&test, "").map_err(|e| format!("cannot write to {}: {e}", c.data.display()))?;
+    let _ = std::fs::remove_file(test);
+    let cleaner = c.clone();
+    tokio::spawn(async move {
+        let mut hour = tokio::time::interval(Duration::from_secs(60 * 60));
+        loop {
+            hour.tick().await;
+            clean(&cleaner, SystemTime::now());
+        }
+    });
+    let listen = std::env::var("SHUTTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
+    let socket = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
+    println!("listening on {listen}, links start with {}", c.url);
+    axum::serve(socket, app(c)).with_graceful_shutdown(stop()).await.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::{Body, to_bytes};
+
+    const KEY: &str = "0123456789abcdef0123456789abcdef";
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of it";
+
+    fn config(dir: &Path) -> Config {
+        Config { key: KEY.into(), url: "https://ss.example.com".into(), data: dir.into(), max_file: 1000, max_total: 1500, keep: None }
+    }
+
+    async fn ask(c: Config, req: Request) -> (StatusCode, HeaderMap, Vec<u8>) {
+        let r = app(Arc::new(c)).oneshot(req).await.unwrap();
+        (r.status(), r.headers().clone(), to_bytes(r.into_body(), 1 << 20).await.unwrap().to_vec())
+    }
+
+    fn send(key: &str, field: &str, file: &[u8]) -> Request {
+        let head = format!("--XX\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"../../a.html\"\r\n\r\n");
+        let body = [head.as_bytes(), file, b"\r\n--XX--\r\n"].concat();
+        Request::post("/upload").header("authorization", key).header("content-type", "multipart/form-data; boundary=XX").body(Body::from(body)).unwrap()
+    }
+
+    fn call(method: &str, path: &str, key: &str) -> Request {
+        Request::builder().method(method).uri(path).header("authorization", key).body(Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_picture_gets_a_link_and_can_be_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let (code, _, body) = ask(config(d.path()), send(&format!("Bearer {KEY}"), "file", PNG)).await;
+        assert_eq!(code, StatusCode::CREATED);
+        let url = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["url"].as_str().unwrap().to_string();
+        let path = url.strip_prefix("https://ss.example.com").unwrap();
+        assert!(valid(&path[1..]) && path.ends_with(".png"), "{path}");
+
+        let (code, head, body) = ask(config(d.path()), call("GET", path, "")).await;
+        assert_eq!((code, body.as_slice()), (StatusCode::OK, PNG));
+        assert_eq!((&head["content-type"], &head["x-content-type-options"]), (&"image/png".parse().unwrap(), &"nosniff".parse().unwrap()));
+        // players ask for parts of a video
+        let mut part = call("GET", path, "");
+        part.headers_mut().insert("range", "bytes=1-3".parse().unwrap());
+        let (code, _, body) = ask(config(d.path()), part).await;
+        assert_eq!((code, body.as_slice()), (StatusCode::PARTIAL_CONTENT, &b"PNG"[..]));
+
+        assert_eq!(ask(config(d.path()), call("DELETE", path, "wrong")).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(ask(config(d.path()), call("DELETE", path, KEY)).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(ask(config(d.path()), call("GET", path, "")).await.0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn bad_uploads_leave_nothing_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let big = [PNG, &[0; 1000]].concat();
+        for (key, field, file, want) in [
+            ("", "file", PNG, StatusCode::UNAUTHORIZED),
+            ("0123456789abcdef0123456789abcdeX", "file", PNG, StatusCode::UNAUTHORIZED),
+            (KEY, "other", PNG, StatusCode::BAD_REQUEST),
+            (KEY, "file", b"<html><script>", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            (KEY, "file", b"", StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            (KEY, "file", &big, StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            assert_eq!(ask(config(d.path()), send(key, field, file)).await.0, want, "{field}");
+        }
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+        std::fs::write(d.path().join("full"), [0; 1490]).unwrap();
+        assert_eq!(ask(config(d.path()), send(KEY, "file", PNG)).await.0, StatusCode::INSUFFICIENT_STORAGE);
+    }
+
+    #[tokio::test]
+    async fn only_our_own_names_are_served() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["secret.txt", "AAAAAAAAAAAA.part", "AAAAAAAAAAAA.html"] {
+            std::fs::write(d.path().join(f), "x").unwrap();
+        }
+        for path in ["/secret.txt", "/AAAAAAAAAAAA.part", "/AAAAAAAAAAAA.html", "/..%2Fsecret.txt", "/%2e%2e%2f%2e%2e%2fetc%2fpasswd"] {
+            assert_eq!(ask(config(d.path()), call("GET", path, KEY)).await.0, StatusCode::NOT_FOUND, "{path}");
+        }
+    }
+
+    #[test]
+    fn only_old_files_of_ours_are_cleaned() {
+        let d = tempfile::tempdir().unwrap();
+        for f in ["AAAAAAAAAAAA.png", "BBBBBBBBBBBB.part", "notes.txt"] {
+            std::fs::write(d.path().join(f), "x").unwrap();
+        }
+        let left = || std::fs::read_dir(d.path()).unwrap().count();
+        let day = Duration::from_secs(24 * 60 * 60);
+        let c = Config { keep: Some(day * 7), ..config(d.path()) };
+        clean(&c, SystemTime::now());
+        assert_eq!(left(), 3);
+        clean(&c, SystemTime::now() + day * 2);
+        assert_eq!(left(), 2, "the broken upload");
+        clean(&Config { keep: None, ..config(d.path()) }, SystemTime::now() + day * 900);
+        assert_eq!(left(), 2, "kept for ever");
+        clean(&c, SystemTime::now() + day * 8);
+        assert!(d.path().join("notes.txt").exists() && left() == 1);
+    }
+}

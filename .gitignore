@@ -2,3 +2,6 @@ src-tauri/target/
 setup/target/
 src-tauri/gen/
 /development
+server/target/
+server/.env
+server/data/

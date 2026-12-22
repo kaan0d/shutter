@@ -1,0 +1,33 @@
+# Installation: https://github.com/kaan0d/shutter/tree/main/server
+services:
+  shutter:
+    build: https://github.com/kaan0d/shutter.git#main:server
+    image: shutter-server
+    restart: unless-stopped
+    environment:
+      SHUTTER_URL: https://${DOMAIN:?set DOMAIN in .env}
+      SHUTTER_KEY: ${SHUTTER_KEY:?set SHUTTER_KEY in .env}
+      SHUTTER_KEEP_DAYS: ${SHUTTER_KEEP_DAYS:-0}
+      SHUTTER_MAX_MB: ${SHUTTER_MAX_MB:-200}
+      SHUTTER_MAX_TOTAL_MB: ${SHUTTER_MAX_TOTAL_MB:-10240}
+    volumes:
+      - ./data:/data
+    ports:
+      # only this computer reaches it; the web server in front adds HTTPS
+      - "127.0.0.1:${PORT:-8090}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # HTTPS for a server without a web server: docker compose --profile caddy up -d
+  caddy:
+    image: caddy:2
+    profiles: [caddy]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN} --to shutter:8080
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy:/data
+
+volumes:
+  caddy:
