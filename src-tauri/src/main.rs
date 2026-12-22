@@ -1,7 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod audio;
 mod capture;
+mod i18n;
+mod library;
+mod scroll;
 mod ui;
+mod win;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -10,6 +15,7 @@ use std::sync::Mutex;
 
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
+use i18n::{t, tx};
 use ui::{Mode, Opts};
 
 const TRAY_ID: &str = "tray";
@@ -21,12 +27,13 @@ pub fn apply_hotkeys(app: &AppHandle) -> Vec<String> {
     let _ = gs.unregister_all();
     let s = app.state::<Mutex<capture::Settings>>().lock().unwrap().clone();
     let mut failed = Vec::new();
-    for key in [s.shot_key, s.video_key].into_iter().filter(|k| !k.is_empty()) {
+    for key in s.keys().into_iter().filter(|k| !k.is_empty()) {
         match key.parse::<Shortcut>() {
-            Err(_) => failed.push(format!("{key}: geçersiz kısayol")),
+            Err(_) => failed.push(tx("err.key_bad", key)),
             Ok(sc) => {
                 if let Err(e) = gs.register(sc) {
-                    failed.push(format!("{key}: {e}"));
+                    eprintln!("shutter: {key}: {e}");
+                    failed.push(tx("err.key_taken", key));
                 }
             }
         }
@@ -38,15 +45,56 @@ pub fn pause_hotkeys(app: &AppHandle) {
     let _ = app.global_shortcut().unregister_all();
 }
 
-/// The tray's record item, kept so its text can flip between "Başlat" and "Durdur".
-struct RecItem(MenuItem<tauri::Wry>);
-
-pub fn refresh_tray(app: &AppHandle) {
-    let on = app.state::<ui::CaptureState>().is_recording();
-    let _ = app.state::<RecItem>().0.set_text(if on { "Kaydı durdur" } else { "Video kaydı" });
-    if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(if on { "shutter - kayıt var" } else { "shutter" }));
+/// Whether a new shortcut can be used: valid, and not owned by another program. The page has
+/// switched our own shortcuts off before it asks.
+#[tauri::command]
+fn check_key(app: AppHandle, key: String) -> Result<(), String> {
+    let sc = key.parse::<Shortcut>().map_err(|_| tx("err.key_bad", &key))?;
+    let gs = app.global_shortcut();
+    if gs.is_registered(sc) {
+        return Ok(());
     }
+    gs.register(sc).map_err(|_| tx("err.key_taken", &key))?;
+    gs.unregister(sc).map_err(|e| e.to_string())
+}
+
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, key: &str| MenuItem::with_id(app, id, t(key), true, None::<&str>);
+    let rec = app.state::<ui::CaptureState>().is_recording();
+    let sep = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[&item("show", "tray.show")?, &sep()?])?;
+    if rec {
+        menu.append_items(&[&item("rec", "tray.stop")?, &item("pause", "tray.pause")?])?;
+    } else {
+        menu.append_items(&[
+            &item("region", "tray.region")?,
+            &item("window", "tray.window")?,
+            &item("full", "tray.full")?,
+            &item("rec", "tray.record")?,
+        ])?;
+    }
+    menu.append_items(&[&sep()?, &item("shots", "tray.shots")?, &item("videos", "tray.videos")?, &sep()?, &item("quit", "tray.quit")?])?;
+    Ok(menu)
+}
+
+/// Brings the tray in line with the language and the recording state.
+pub fn refresh_tray(app: &AppHandle) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return };
+    let on = app.state::<ui::CaptureState>().is_recording();
+    let _ = tray.set_tooltip(Some(if on { t("tray.recording") } else { "Shutter".into() }));
+    match tray_menu(app) {
+        Ok(m) => drop(tray.set_menu(Some(m))),
+        Err(e) => eprintln!("shutter: tray: {e}"),
+    }
+}
+
+/// Ends the app; a running recording is saved first.
+fn quit(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        ui::shutdown(&app);
+        app.exit(0);
+    });
 }
 
 fn main() {
@@ -66,10 +114,19 @@ fn main() {
                     }
                     let s = app.state::<Mutex<capture::Settings>>().lock().unwrap().clone();
                     let is = |k: &str| k.parse::<Shortcut>().is_ok_and(|p| p == *sc);
+                    let shot = |kind| ui::begin(app, Mode::Shot, Opts { kind, ..Opts::default() });
                     if is(&s.shot_key) {
-                        ui::begin(app, Mode::Shot, Opts::default());
+                        shot(None);
+                    } else if is(&s.full_key) {
+                        shot(Some("full"));
+                    } else if is(&s.window_key) {
+                        shot(Some("window"));
+                    } else if is(&s.scroll_key) {
+                        shot(Some("scroll"));
                     } else if is(&s.video_key) {
                         ui::toggle_video(app);
+                    } else if is(&s.pause_key) {
+                        ui::toggle_pause(app);
                     }
                 })
                 .build(),
@@ -77,48 +134,59 @@ fn main() {
         .manage(ui::CaptureState::default())
         .manage(Mutex::new(capture::Settings::load()))
         .invoke_handler(tauri::generate_handler![
+            check_key,
             ui::capture_abort_select,
+            ui::picker_data,
             ui::capture_pick,
             ui::capture_stop,
+            ui::capture_pause,
             ui::capture_cancel,
             ui::capture_status,
-            ui::recent,
-            ui::open_path,
-            ui::reveal,
+            ui::cam_state,
             ui::toast_data,
             ui::toast_close,
             ui::report_error,
             ui::new_capture,
-            ui::open_dir,
-            ui::get_settings,
-            ui::save_settings,
-            ui::set_hotkeys,
-            ui::preview_name,
-            ui::pick_dir,
-            ui::delete_path,
+            library::library,
+            library::probe,
+            library::open_path,
+            library::reveal,
+            library::open_dir,
+            library::delete_path,
+            library::rename_path,
+            library::copy_path,
+            library::save_as,
+            library::share_path,
+            library::open_editor,
+            library::save_image,
+            library::copy_image_data,
+            library::get_settings,
+            library::save_settings,
+            library::set_hotkeys,
+            library::preview_name,
+            library::pick_dir,
+            library::open_repo,
         ])
         .on_window_event(|w, ev| {
             // the main window hides to the tray instead of ending the app
             if w.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
                     api.prevent_close();
-                    let _ = w.hide();
+                    if ui::settings(w.app_handle()).close_to_tray {
+                        let _ = w.hide();
+                    } else {
+                        quit(w.app_handle());
+                    }
                 }
             }
         })
         .setup(|app| {
-            let show = MenuItem::with_id(app, "show", "shutter'ı aç", true, None::<&str>)?;
-            let shot = MenuItem::with_id(app, "shot", "Ekran görüntüsü", true, None::<&str>)?;
-            let rec = MenuItem::with_id(app, "rec", "Video kaydı", true, None::<&str>)?;
-            let open = MenuItem::with_id(app, "open", "Kayıt klasörünü aç", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Çık", true, None::<&str>)?;
-            let sep = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&show, &shot, &rec, &open, &sep, &quit])?;
-            app.manage(RecItem(rec));
+            let handle = app.handle().clone();
+            i18n::set(&ui::settings(&handle).lang);
             TrayIconBuilder::with_id(TRAY_ID)
                 .icon(app.default_window_icon().unwrap().clone())
-                .tooltip("shutter")
-                .menu(&menu)
+                .tooltip("Shutter")
+                .menu(&tray_menu(&handle)?)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
@@ -126,19 +194,26 @@ fn main() {
                     }
                 })
                 .on_menu_event(|app, e| match e.id.as_ref() {
-                    "shot" => ui::begin(app, Mode::Shot, Opts::default()),
                     "show" => ui::show_main(app),
+                    "region" => ui::begin(app, Mode::Shot, Opts { kind: Some("region"), ..Opts::default() }),
+                    "window" => ui::begin(app, Mode::Shot, Opts { kind: Some("window"), ..Opts::default() }),
+                    "full" => ui::begin(app, Mode::Shot, Opts { kind: Some("full"), ..Opts::default() }),
                     "rec" => ui::toggle_video(app),
-                    "open" => ui::open_video_dir(app),
-                    "quit" => {
-                        ui::shutdown(app);
-                        app.exit(0);
+                    "pause" => ui::toggle_pause(app),
+                    "shots" | "videos" => {
+                        if let Err(e) = library::open_dir(app.clone(), e.id == "videos") {
+                            ui::warn(app, &t("toast.error"), &e);
+                        }
                     }
+                    "quit" => quit(app),
                     _ => {}
                 })
                 .build(app)?;
-            let handle = app.handle().clone();
-            ui::allow_dirs(&handle);
+            library::allow_dirs(&handle);
+            // started with Windows: only the tray
+            if !std::env::args().any(|a| a == "--hidden") {
+                ui::show_main(&handle);
+            }
             let h = handle.clone();
             std::thread::spawn(move || {
                 if let Err(e) = ui::ensure_pickers(&h) {
@@ -146,7 +221,7 @@ fn main() {
                 }
             });
             for f in apply_hotkeys(&handle) {
-                ui::warn(&handle, "Kısayol alınamadı", &f);
+                ui::warn(&handle, &t("toast.key"), &f);
             }
             Ok(())
         })

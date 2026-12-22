@@ -1,23 +1,49 @@
-'use strict';
-/* Control bar shown while recording: elapsed time, Stop (saves) and Cancel (discards). */
-const T = window.__TAURI__;
-const invoke = (cmd, args) => T.core.invoke(cmd, args);
-const time = document.getElementById('time');
-let base = 0, at = performance.now();
+/* Control bar of a running recording. */
+import { btn, duration, h, icon, invoke, loadLang, t } from './js/core.js';
 
-const two = (n) => String(n).padStart(2, '0');
-function paint() {
-  const s = Math.floor(base + (performance.now() - at) / 1000);
-  time.textContent = s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;
+const time = h('span', { class: 'time', role: 'timer' }, '00:00');
+const state = h('span', { class: 'state', role: 'status' });
+const src = h('span', { class: 'src' });
+let st = null, at = 0;
+const paint = () => { if (st) time.textContent = duration(st.secs + (st.paused ? 0 : (performance.now() - at) / 1000)); };
+
+await loadLang((await invoke('get_settings')).lang);
+const pause = btn({ icon: 'pause', kind: 'small ghost', tip: t('rec.pause'), onclick: async () => {
+  pause.disabled = true;
+  await invoke('capture_pause').catch(() => {});
+  setTimeout(sync, 300);
+} });
+const bar = h('div', { class: 'card rec', role: 'region', 'aria-label': t('rec.on') }, h('i', { class: 'dot' }), state, time, src, pause,
+  btn({ label: t('rec.stop'), icon: 'stop', kind: 'small primary', onclick: () => invoke('capture_stop') }),
+  btn({ icon: 'trash', kind: 'small ghost', tip: t('rec.discard'), onclick: discard }));
+document.body.append(bar);
+
+/* a second click within three seconds throws the recording away */
+let armed = 0;
+function discard(e) {
+  const b = e.currentTarget;
+  if (armed) return void invoke('capture_cancel');
+  state.textContent = t('rec.sure');
+  b.classList.add('danger');
+  armed = setTimeout(() => { armed = 0; b.classList.remove('danger'); show(); }, 3000);
+}
+function show() {
+  if (!armed) state.textContent = t(st.paused ? 'rec.paused' : 'rec.on');
+  bar.classList.toggle('paused', st.paused);
+  pause.replaceChildren(icon(st.paused ? 'play' : 'pause'));
+  pause.setAttribute('aria-label', t(st.paused ? 'rec.resume' : 'rec.pause'));
+  pause.title = t(st.paused ? 'rec.resume' : 'rec.pause');
+  pause.disabled = false;
 }
 async function sync() {
-  try {
-    const st = await invoke('capture_status');
-    if (st) (base = st.secs), (at = performance.now());
-  } catch { /* the bar closes when the recording ends */ }
+  const s = await invoke('capture_status').catch(() => null);
+  if (!s) return; // the bar closes when the recording ends
+  if (!st) src.append(...[['mic', 'mic', 'rec.mic'], ['system', 'speaker', 'rec.system'], ['webcam', 'webcam', 'rec.webcam']].filter(([k]) => s[k]).map(([, ic, key]) => h('span', { title: t(key), role: 'img', 'aria-label': t(key) }, icon(ic))));
+  st = s;
+  at = performance.now();
+  show();
+  paint();
 }
 sync();
-setInterval(sync, 5000);
-setInterval(paint, 500);
-document.getElementById('stop').onclick = () => invoke('capture_stop').catch(() => {});
-document.getElementById('cancel').onclick = () => invoke('capture_cancel').catch(() => {});
+setInterval(sync, 1500);
+setInterval(paint, 250);

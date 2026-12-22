@@ -1,24 +1,42 @@
-'use strict';
-/* Notification card: asks the app what to show, shows it, closes on click or by the app's timer. */
-const T = window.__TAURI__;
-const invoke = (cmd, args) => T.core.invoke(cmd, args);
-const $ = (id) => document.getElementById(id);
-(async () => {
-  let d = null;
-  try { d = await invoke('toast_data'); } catch { /* app is closing */ }
-  if (!d) return;
-  const card = $('card');
-  $('t').textContent = d.title;
-  $('b').textContent = d.body;
-  if (d.path) {
-    // the capture itself is the picture
-    const url = T.core.convertFileSrc(d.path);
-    const el = document.createElement(d.video ? 'video' : 'img');
-    if (d.video) { el.muted = true; el.preload = 'metadata'; el.src = `${url}#t=0.1`; } else el.src = url;
-    $('lead').append(el);
-    card.classList.add('link');
-    card.onclick = () => { invoke('open_path', { path: d.path }).catch(() => {}); invoke('toast_close').catch(() => {}); };
-  }
-  $('x').onclick = (e) => { e.stopPropagation(); invoke('toast_close').catch(() => {}); };
-  card.hidden = false;
-})();
+/* Notification, or the panel after a capture: preview and the usual next steps. It goes away by
+   itself, but not while the mouse is over it. */
+import { btn, h, icon, invoke, loadLang, src, t } from './js/core.js';
+
+const close = () => invoke('toast_close').catch(() => {});
+const d = await invoke('toast_data').catch(() => null);
+await loadLang((await invoke('get_settings')).lang);
+let left = d?.ms ?? 0, over = false;
+
+const x = () => btn({ icon: 'x', tip: t('ui.close'), kind: 'small ghost', onclick: close });
+const words = (d) => h('div', { class: 'words' }, h('b', null, d.title), d.body && h('span', null, d.body));
+function panel() {
+  const it = { path: d.path, time: Date.now() };
+  const top = h('div', { class: 'top', role: 'status' }, icon('check'), words(d), x());
+  const media = d.video && !/\.gif$/i.test(d.path) ? h('video', { src: `${src(it)}#t=0.1`, muted: true, preload: 'metadata' }) : h('img', { src: src(it), alt: '' });
+  // `done` is the text that replaces the title; without one the panel closes
+  const run = (cmd, done) => async () => {
+    left = d.ms;
+    try {
+      const res = await invoke(cmd, { path: d.path });
+      if (res === false) return;
+      if (!done) return close();
+      top.querySelector('b').textContent = t(done);
+    } catch (e) {
+      top.replaceChildren(icon('alert'), words({ title: t('toast.error'), body: String(e) }), x());
+      card.classList.add('err');
+    }
+  };
+  const act = (ic, tip, cmd, done) => btn({ icon: ic, tip: t(tip), title: t(tip), onclick: run(cmd, done) });
+  const card = h('div', { class: 'card shot ok' }, top,
+    h('button', { type: 'button', class: 'view', 'aria-label': t('act.open'), title: t('act.open'), onclick: run('open_path') }, media),
+    h('div', { class: 'acts' },
+      d.video ? btn({ label: t('act.play'), icon: 'play', kind: 'primary wide', onclick: run('open_path') }) : btn({ label: t('act.edit'), icon: 'pen', kind: 'primary wide', onclick: run('open_editor') }),
+      act('copy', 'act.copy', 'copy_path', d.video ? 'done.copied_file' : 'done.copied'), act('save', 'act.save_as', 'save_as', 'done.saved'), act('share', 'act.share', 'share_path'), act('folder', 'act.reveal', 'reveal'), act('trash', 'act.delete', 'delete_path')));
+  return card;
+}
+if (d) {
+  document.body.append(d.path ? panel() : h('div', { class: `card note ${d.kind}`, role: d.kind === 'err' ? 'alert' : 'status' }, icon(d.kind === 'err' ? 'alert' : 'info'), words(d), x()));
+  document.documentElement.addEventListener('pointerenter', () => { over = true; });
+  document.documentElement.addEventListener('pointerleave', () => { over = false; left = Math.max(left, 2500); });
+  setInterval(() => { if (!over && (left -= 250) <= 0) close(); }, 250);
+}

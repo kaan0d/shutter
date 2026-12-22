@@ -1,0 +1,456 @@
+//! The captures on disk and what the pages do with them, and the settings commands.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::UNIX_EPOCH;
+
+use image::DynamicImage;
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::capture::{self, Settings};
+use crate::i18n::{self, t, tx};
+use crate::ui::{self, settings};
+use crate::win;
+
+#[derive(Serialize)]
+pub struct Item {
+    name: String,
+    path: String,
+    video: bool,
+    /// Last write, milliseconds since 1970.
+    time: u64,
+    bytes: u64,
+    /// Pixels of a picture; 0 for videos, see `probe`.
+    w: u32,
+    h: u32,
+}
+
+#[derive(Serialize)]
+pub struct Library {
+    items: Vec<Item>,
+    /// Free bytes on the drive of the videos.
+    free: Option<u64>,
+}
+
+fn has_ext(p: &Path, exts: &[&str]) -> bool {
+    p.extension().is_some_and(|x| exts.iter().any(|e| x.eq_ignore_ascii_case(e)))
+}
+
+pub fn is_video(p: &Path) -> bool {
+    has_ext(p, &capture::VIDEO_EXTS)
+}
+
+/// All captures of both folders, newest first.
+#[tauri::command(async)]
+pub fn library(app: AppHandle) -> Result<Library, String> {
+    let s = settings(&app);
+    let mut items = Vec::new();
+    for (dir, exts, video) in
+        [(s.video_dir(), &capture::VIDEO_EXTS, true), (s.shot_dir(), &capture::SHOT_EXTS, false)]
+    {
+        let rd = match std::fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(format!("{}: {e}", tx("err.read_folder", dir.display()))),
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            let Ok(m) = e.metadata() else { continue };
+            if !m.is_file() || !has_ext(&p, exts) {
+                continue;
+            }
+            let (w, h) = if video { (0, 0) } else { image::image_dimensions(&p).unwrap_or_default() };
+            items.push(Item {
+                name: e.file_name().to_string_lossy().into_owned(),
+                path: p.to_string_lossy().into_owned(),
+                video,
+                time: m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64),
+                bytes: m.len(),
+                w,
+                h,
+            });
+        }
+    }
+    items.sort_by_key(|i| std::cmp::Reverse(i.time));
+    Ok(Library { items, free: capture::free_bytes(&s.video_dir()) })
+}
+
+/// Length, size and frame rate of a video. Remembered, since each look starts ffmpeg.
+#[tauri::command(async)]
+pub fn probe(app: AppHandle, path: String) -> Result<Option<capture::Info>, String> {
+    static SEEN: Mutex<Option<HashMap<(PathBuf, u64), capture::Info>>> = Mutex::new(None);
+    let p = own_file(&app, &path)?;
+    let key = (p.clone(), p.metadata().map_err(|e| e.to_string())?.len());
+    if let Some(i) = SEEN.lock().unwrap().as_ref().and_then(|m| m.get(&key)) {
+        return Ok(Some(*i));
+    }
+    let info = capture::probe(&capture::ffmpeg_exe(), &p);
+    if let Some(i) = info {
+        SEEN.lock().unwrap().get_or_insert_default().insert(key, i);
+    }
+    Ok(info)
+}
+
+/// Only files inside the capture folders may be used from the pages.
+fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+    let s = settings(app);
+    let p = std::fs::canonicalize(path).map_err(|_| t("err.gone"))?;
+    let inside = |d: PathBuf| std::fs::canonicalize(d).is_ok_and(|d| p != d && p.starts_with(d));
+    if !p.is_file() || ![s.video_dir(), s.shot_dir()].into_iter().any(inside) {
+        return Err(t("err.not_ours"));
+    }
+    // explorer and the share window do not know the \\?\ form
+    let plain = p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| !s.starts_with("UNC")).map(PathBuf::from);
+    Ok(plain.unwrap_or(p))
+}
+
+/// Explorer opens files and folders with their default program; no shell sees the name (cmd
+/// would run the part after an `&`).
+fn explorer(arg: impl AsRef<std::ffi::OsStr>) -> Result<(), String> {
+    std::process::Command::new("explorer").arg(arg).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
+    explorer(own_file(&app, &path)?)
+}
+
+#[tauri::command]
+pub fn reveal(app: AppHandle, path: String) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    let p = own_file(&app, &path)?;
+    // raw: explorer wants the quotes around the path only
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", p.display()))
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_dir(app: AppHandle, video: bool) -> Result<(), String> {
+    let s = settings(&app);
+    let dir = if video { s.video_dir() } else { s.shot_dir() };
+    std::fs::create_dir_all(&dir).map_err(|e| tx("err.folder", e))?;
+    explorer(dir)
+}
+
+/// Moves a capture to the recycle bin.
+#[tauri::command(async)]
+pub fn delete_path(app: AppHandle, path: String) -> Result<(), String> {
+    trash::delete(own_file(&app, &path)?).map_err(|e| e.to_string())?;
+    ui::changed(&app);
+    Ok(())
+}
+
+/// Gives a capture a new name (without extension) in its folder. Returns the new path.
+#[tauri::command(async)]
+pub fn rename_path(app: AppHandle, path: String, name: String) -> Result<String, String> {
+    let p = own_file(&app, &path)?;
+    if name.trim().is_empty() {
+        return Err(t("err.name"));
+    }
+    let to = renamed(&p, &name);
+    // a change of upper and lower case only is the same file
+    if to.exists() && !to.as_os_str().eq_ignore_ascii_case(p.as_os_str()) {
+        return Err(t("err.exists"));
+    }
+    std::fs::rename(&p, &to).map_err(|e| e.to_string())?;
+    ui::changed(&app);
+    Ok(to.to_string_lossy().into_owned())
+}
+
+fn renamed(p: &Path, name: &str) -> PathBuf {
+    let ext = p.extension().unwrap_or_default().to_string_lossy();
+    p.with_file_name(format!("{}.{ext}", capture::clean_name(name)))
+}
+
+pub fn copy_image(p: &Path) -> Result<(), String> {
+    clip_image(image::open(p).map_err(|e| e.to_string())?)
+}
+
+fn clip_image(img: DynamicImage) -> Result<(), String> {
+    let img = img.into_rgba8();
+    let (width, height) = (img.width() as usize, img.height() as usize);
+    let data = arboard::ImageData { width, height, bytes: img.into_raw().into() };
+    arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| format!("{}: {e}", t("err.clipboard")))
+}
+
+/// A picture goes to the clipboard as a picture, a video as a file.
+#[tauri::command(async)]
+pub fn copy_path(app: AppHandle, path: String) -> Result<(), String> {
+    let p = own_file(&app, &path)?;
+    if !is_video(&p) {
+        return copy_image(&p);
+    }
+    arboard::Clipboard::new()
+        .and_then(|mut c| c.set().file_list(&[p]))
+        .map_err(|e| format!("{}: {e}", t("err.clipboard")))
+}
+
+/// Copies a capture to a place the user picks. False when they cancel.
+#[tauri::command(async)]
+pub fn save_as(app: AppHandle, path: String) -> Result<bool, String> {
+    let p = own_file(&app, &path)?;
+    let ext = p.extension().unwrap_or_default().to_string_lossy().into_owned();
+    let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let to = app.dialog().file().set_file_name(name).add_filter(ext.to_uppercase(), &[&ext]).blocking_save_file();
+    let Some(to) = to.and_then(|f| f.into_path().ok()) else { return Ok(false) };
+    // copying a file onto itself would empty it
+    if std::fs::canonicalize(&to).ok() != std::fs::canonicalize(&p).ok() {
+        std::fs::copy(&p, &to).map_err(|e| tx("err.save", e))?;
+    }
+    Ok(true)
+}
+
+/// Opens the share window of Windows for a capture.
+#[tauri::command(async)]
+pub fn share_path(app: AppHandle, path: String) -> Result<(), String> {
+    use windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::{IStorageItem, StorageFile};
+    use windows::Win32::UI::Shell::IDataTransferManagerInterop;
+    use windows::core::{AgileReference, HSTRING, Interface, factory};
+    use windows_collections::IIterable;
+
+    let p = own_file(&app, &path)?;
+    let title = HSTRING::from(p.file_name().unwrap_or_default());
+    let file = StorageFile::GetFileFromPathAsync(&HSTRING::from(p.as_os_str()))
+        .and_then(|f| f.join())
+        .and_then(|f| AgileReference::new(&f)) // it is used on another thread
+        .map_err(|e| e.message())?;
+    ui::show_main(&app); // the share window belongs to a window that is in front
+    let app2 = app.clone();
+    app.run_on_main_thread(move || {
+        let show = || -> windows::core::Result<()> {
+            let Some(h) = app2.get_webview_window(ui::MAIN).as_ref().and_then(ui::hwnd) else { return Ok(()) };
+            let interop = factory::<DataTransferManager, IDataTransferManagerInterop>()?;
+            // SAFETY: our own window, on the thread that owns it.
+            let manager: DataTransferManager = unsafe { interop.GetForWindow(h)? };
+            let token = std::sync::Arc::new(std::sync::OnceLock::new());
+            let mine = token.clone();
+            let handler = TypedEventHandler::new(
+                move |m: windows::core::Ref<DataTransferManager>, a: windows::core::Ref<DataRequestedEventArgs>| {
+                    let data = a.ok()?.Request()?.Data()?;
+                    data.Properties()?.SetTitle(&title)?;
+                    let items: IIterable<IStorageItem> = vec![Some(file.resolve()?.cast()?)].into();
+                    data.SetStorageItemsReadOnly(&items)?;
+                    // one share per request: the next one brings its own file
+                    if let Some(t) = mine.get() {
+                        m.ok()?.RemoveDataRequested(*t)?;
+                    }
+                    Ok(())
+                },
+            );
+            let _ = token.set(manager.DataRequested(&handler)?);
+            // SAFETY: as above.
+            unsafe { interop.ShowShareUIForWindow(h) }
+        };
+        if let Err(e) = show() {
+            ui::warn(&app2, &t("err.share"), &e.message());
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Shows the main window with a picture in the editor (from the panel after a capture).
+#[tauri::command(async)]
+pub fn open_editor(app: AppHandle, path: String) -> Result<(), String> {
+    let p = own_file(&app, &path)?;
+    ui::show_main(&app);
+    app.emit_to(ui::MAIN, "edit", p).map_err(|e| e.to_string())
+}
+
+pub fn write_image(img: &DynamicImage, jpg: Option<u8>, out: &Path) -> Result<(), String> {
+    let save = || -> Result<(), String> {
+        std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+        match jpg {
+            None => img.save(out).map_err(|e| e.to_string()),
+            Some(q) => {
+                let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+                let w = std::io::BufWriter::new(f);
+                image::codecs::jpeg::JpegEncoder::new_with_quality(w, q)
+                    .encode_image(&img.to_rgb8())
+                    .map_err(|e| e.to_string())
+            }
+        }
+    };
+    save().map_err(|e| tx("err.save", e))
+}
+
+fn raw_body<'a>(req: &'a Request<'_>) -> Result<&'a [u8], String> {
+    match req.body() {
+        InvokeBody::Raw(b) => Ok(b),
+        InvokeBody::Json(_) => Err(t("err.image")),
+    }
+}
+
+/// The edited picture (PNG bytes). Header `x-path` is the edited file as an ASCII JSON string,
+/// `x-copy: 1` writes a new file next to it. Returns the path written.
+#[tauri::command(async)]
+pub fn save_image(app: AppHandle, req: Request<'_>) -> Result<String, String> {
+    let head = |k: &str| req.headers().get(k).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let path: String = serde_json::from_str(head("x-path")).map_err(|e| e.to_string())?;
+    let p = own_file(&app, &path)?;
+    if is_video(&p) {
+        return Err(t("err.image"));
+    }
+    let img = image::load_from_memory(raw_body(&req)?).map_err(|_| t("err.image"))?;
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let dir = p.parent().unwrap_or(Path::new("."));
+    let out = if head("x-copy") == "1" {
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy().replace('{', "(");
+        dir.join(format!("{}.{ext}", capture::unique_stem(dir, &format!("{stem}-{}", t("edit.suffix")), &ext)))
+    } else {
+        p.clone()
+    };
+    // a failed write must not cost the old file
+    let part = dir.join(format!(".shutter-edit.{ext}"));
+    let quality = (ext != "png").then(|| settings(&app).jpg_quality);
+    let res = write_image(&img, quality, &part).and_then(|()| std::fs::rename(&part, &out).map_err(|e| tx("err.save", e)));
+    if res.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    res?;
+    ui::changed(&app);
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// The edited picture (PNG bytes) to the clipboard.
+#[tauri::command(async)]
+pub fn copy_image_data(req: Request<'_>) -> Result<(), String> {
+    clip_image(image::load_from_memory(raw_body(&req)?).map_err(|_| t("err.image"))?)
+}
+
+/// The project page, the only address the app ever opens.
+#[tauri::command]
+pub fn open_repo() -> Result<(), String> {
+    explorer(env!("CARGO_PKG_REPOSITORY"))
+}
+
+#[derive(Serialize)]
+pub struct Full {
+    settings: Settings,
+    defaults: Settings,
+    shot_default: PathBuf,
+    video_default: PathBuf,
+    /// The language in use, "en" or "tr".
+    lang: &'static str,
+    version: &'static str,
+    ffmpeg: bool,
+}
+
+#[tauri::command]
+pub fn get_settings(app: AppHandle) -> Full {
+    Full {
+        settings: settings(&app),
+        defaults: Settings::default(),
+        shot_default: capture::default_shot_dir(),
+        video_default: capture::default_video_dir(),
+        lang: i18n::current(),
+        version: env!("CARGO_PKG_VERSION"),
+        ffmpeg: capture::ffmpeg_exe().is_file(),
+    }
+}
+
+/// Saves and applies the settings. Returns the shortcuts that could not be registered.
+#[tauri::command]
+pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, String> {
+    let s = settings.normalized();
+    if has_twin(&s.keys()) {
+        return Err(t("err.key_twice"));
+    }
+    for d in [s.shot_dir(), s.video_dir()] {
+        if bad_dir(&d) {
+            return Err(tx("err.bad_folder", d.display()));
+        }
+    }
+    let old = ui::settings(&app);
+    if s.autostart != old.autostart {
+        win::set_autostart(s.autostart).map_err(|e| tx("err.autostart", e))?;
+    }
+    s.save()?;
+    i18n::set(&s.lang);
+    let relang = s.lang != old.lang;
+    *app.state::<Mutex<Settings>>().lock().unwrap() = s;
+    allow_dirs(&app);
+    if relang {
+        crate::refresh_tray(&app);
+    }
+    let _ = app.emit("settings", ());
+    Ok(crate::apply_hotkeys(&app))
+}
+
+fn has_twin(keys: &[&String]) -> bool {
+    keys.iter().enumerate().any(|(i, k)| !k.is_empty() && keys[..i].iter().any(|o| o.eq_ignore_ascii_case(k)))
+}
+
+/// A drive root or a system folder: the page may delete inside the capture folders, so these never qualify.
+fn bad_dir(d: &Path) -> bool {
+    d.parent().is_none()
+        || ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .any(|v| d.starts_with(v))
+}
+
+/// Shortcuts off while the page records a new key (the old one would start a capture), back on after.
+#[tauri::command]
+pub fn set_hotkeys(app: AppHandle, on: bool) {
+    if on {
+        crate::apply_hotkeys(&app);
+    } else {
+        crate::pause_hotkeys(&app);
+    }
+}
+
+/// The name a template gives right now, for the live preview in the settings.
+#[tauri::command]
+pub fn preview_name(template: String, ext: String) -> String {
+    format!("{}.{ext}", capture::render_name(&template, &capture::now(), 1))
+}
+
+#[tauri::command(async)]
+pub fn pick_dir(app: AppHandle, start: String) -> Option<String> {
+    let mut d = app.dialog().file();
+    if !start.is_empty() {
+        d = d.set_directory(start);
+    }
+    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// The pages may show files from the capture folders; nothing else.
+pub fn allow_dirs(app: &AppHandle) {
+    let s = settings(app);
+    for d in [s.shot_dir(), s.video_dir()] {
+        let _ = std::fs::create_dir_all(&d);
+        let _ = app.asset_protocol_scope().allow_directory(&d, true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renaming_keeps_folder_and_extension() {
+        assert_eq!(renamed(Path::new(r"C:\a\b.png"), "x.y"), Path::new(r"C:\a\x.y.png"));
+        assert_eq!(renamed(Path::new(r"C:\a\b.png"), r"..\evil"), Path::new(r"C:\a\.._evil.png"));
+    }
+
+    #[test]
+    fn equal_shortcuts_are_found() {
+        let k = ["Ctrl+A", "", "", "ctrl+a"].map(String::from);
+        assert!(has_twin(&[&k[0], &k[3]]) && !has_twin(&[&k[0], &k[1], &k[2]]));
+    }
+
+    #[test]
+    fn system_folders_are_refused() {
+        assert!(bad_dir(Path::new(r"C:\")) && bad_dir(&PathBuf::from(std::env::var_os("WINDIR").unwrap()).join("x")));
+        assert!(!bad_dir(Path::new(r"D:\shots")));
+    }
+}

@@ -1,0 +1,44 @@
+/* Design tokens, shared by the main window and the capture windows. */
+:root{
+  color-scheme:dark;
+  --background:#202124; --surface-1:#242629; --surface-2:#2a2c30; --surface-3:#313338; --surface-hover:#36383d;
+  --border:#3c3e44; --border-subtle:#303236; --control-border:#4a4d54;
+  --text-primary:#ecedef; --text-secondary:#abadb3; --text-muted:#8c8f96; /* muted keeps 4.5:1 on surface-2 */
+  --accent:#e5e6e8; --accent-foreground:#202124;
+  --success:#45b987; --warning:#d6a34d; --error:#e8808a; --recording:#e5484d;
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:20px; --s6:24px; --s8:32px;
+  --r-sm:5px; --r-md:7px; --r-lg:10px;
+  --fast:120ms cubic-bezier(.2,0,0,1); --panel:180ms cubic-bezier(.2,0,0,1);
+  --font:Inter,Geist,"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono",Consolas,monospace;
+}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden}
+body{font:400 13px/1.45 var(--font);color:var(--text-primary);user-select:none;cursor:default;-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit;color:inherit}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.icon{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.num{font-variant-numeric:tabular-nums}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s2);height:32px;padding:0 var(--s3);border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-2);font-weight:500;white-space:nowrap;transition:background var(--fast),border-color var(--fast),color var(--fast)}
+.btn:hover{background:var(--surface-hover)}
+.btn:active{background:var(--surface-3)}
+.btn:disabled{opacity:.45;pointer-events:none}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-foreground)}
+.btn.primary:hover{background:#fff}
+.btn.primary:active{background:#cfd0d3}
+.btn.danger{color:var(--error)}
+.btn.ghost{background:none;border-color:transparent;color:var(--text-secondary)}
+.btn.ghost:hover{background:var(--surface-hover);color:var(--text-primary)}
+.btn.square{width:32px;padding:0}
+.btn.small{height:28px;padding:0 var(--s2)}
+.btn.small.square{width:28px;padding:0}
+.btn[aria-pressed=true],.btn[aria-checked=true]{background:var(--surface-hover);border-color:var(--control-border);color:var(--text-primary)}
+.btn.busy .icon{animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+kbd{display:inline-flex;gap:3px;font:500 11px/1 var(--font);color:var(--text-muted)}
+kbd i{font-style:normal;min-width:18px;padding:3px 5px;text-align:center;border:1px solid var(--border);border-radius:4px;background:var(--surface-1)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:1ms!important;transition-duration:1ms!important}}
+.calm *,.calm *::before,.calm *::after{animation-duration:1ms!important;transition-duration:1ms!important}

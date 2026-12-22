@@ -5,31 +5,41 @@
 //! The bar and the frame are also excluded from screen capture by Windows, so even when they
 //! have to sit over the recorded area (a whole-screen recording) they never reach the video.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use serde::{Deserialize, Serialize};
+use tauri::webview::{PermissionKind, PermissionResponse};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::Graphics::Gdi::{
     CombineRgn, CreateRectRgn, DeleteObject, HGDIOBJ, RGN_DIFF, SetWindowRgn,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
     SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::capture::{self, Rect, Recording, Settings};
+use crate::i18n::{t, tx};
+use crate::{library, scroll, win};
 
 const SEL_PREFIX: &str = "capture-sel-";
-const MAIN: &str = "main";
+pub const MAIN: &str = "main";
 const BAR: &str = "capture-bar";
 const FRAME: &str = "capture-frame";
+const CAM: &str = "capture-cam";
+const CLICK: &str = "capture-click";
+/// Webcam window and click ring in CSS pixels.
+const CAM_SIZE: (f64, f64) = (240.0, 180.0);
+const CLICK_SIZE: f64 = 64.0;
 /// Control bar size in CSS pixels.
-const BAR_SIZE: (f64, f64) = (300.0, 48.0);
+const BAR_SIZE: (f64, f64) = (400.0, 48.0);
 /// Below this much free space a running recording is stopped (bytes).
 const STOP_FREE: u64 = 200 << 20;
 /// Time the compositor needs to drop the picker before a screenshot is taken.
@@ -43,6 +53,7 @@ pub enum Mode {
 
 struct Active {
     rec: Recording,
+    settings: Settings,
 }
 
 #[derive(Default)]
@@ -51,15 +62,17 @@ struct Inner {
     rec: Option<Active>,
     /// The capture was started from the main window: bring it back when the capture is over.
     reopen: bool,
-    /// Seconds to wait after the area is picked.
-    delay: u64,
+    /// What the open picker offers; the pages ask for it when they are shown.
+    kind: String,
+    windows: Vec<win::Window>,
 }
 
 /// How a capture was asked for; the shortcuts and the tray use the default.
 #[derive(Default, Clone, Copy)]
 pub struct Opts {
     pub reopen: bool,
-    pub delay: u64,
+    /// One of `capture::KINDS`; None is the one from the settings.
+    pub kind: Option<&'static str>,
 }
 
 /// Picker and recording state, shared by the tray, the shortcuts, the windows and the watcher.
@@ -77,13 +90,17 @@ impl CaptureState {
 #[derive(Serialize)]
 pub struct Status {
     secs: u64,
+    paused: bool,
+    mic: bool,
+    system: bool,
+    webcam: bool,
 }
 
 fn state(app: &AppHandle) -> tauri::State<'_, CaptureState> {
     app.state::<CaptureState>()
 }
 
-fn settings(app: &AppHandle) -> Settings {
+pub fn settings(app: &AppHandle) -> Settings {
     app.state::<Mutex<Settings>>().lock().unwrap().clone()
 }
 
@@ -95,11 +112,16 @@ pub struct ToastData {
     body: String,
     path: Option<String>,
     video: bool,
+    /// Time on screen; the page counts it and stops while the mouse is over it.
     ms: u64,
 }
 
 const TOAST_PREFIX: &str = "capture-toast-";
-const TOAST_SIZE: (f64, f64) = (380.0, 104.0);
+const TOAST_SIZE: (f64, f64) = (380.0, 92.0);
+/// The panel after a capture: a preview and the actions.
+const PANEL_SIZE: (f64, f64) = (380.0, 300.0);
+/// A toast whose page never answered is removed after this.
+const TOAST_MAX: Duration = Duration::from_secs(120);
 const TOAST_MARGIN: f64 = 12.0;
 static TOAST: Mutex<Option<(u64, ToastData)>> = Mutex::new(None);
 
@@ -113,13 +135,14 @@ fn close_toasts(app: &AppHandle) {
 
 /// Our own notification: a small card at the bottom right of the main screen. It never takes
 /// the focus, is kept out of screenshots, and goes away by itself (or on a click).
-fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&std::path::Path>) {
-    let ms = if kind == "err" { 9000 } else { 5500 };
+fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&Path>) {
+    let ms = if kind == "err" || path.is_some() { 9000 } else { 5000 };
+    let css = if path.is_some() { PANEL_SIZE } else { TOAST_SIZE };
     let data = ToastData {
         kind,
         title: title.into(),
         body: body.into(),
-        video: path.is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))),
+        video: path.is_some_and(library::is_video),
         path: path.map(|p| p.to_string_lossy().into_owned()),
         ms,
     };
@@ -138,11 +161,11 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
             let _ = w.destroy(); // a newer toast was asked for while this window was being built
             return;
         }
-        overlay(&w);
+        overlay(&w, true);
         if let Some(m) = app.primary_monitor().ok().flatten() {
             let k = m.scale_factor();
             let wa = m.work_area();
-            let (tw, th) = ((TOAST_SIZE.0 * k).round() as u32, (TOAST_SIZE.1 * k).round() as u32);
+            let (tw, th) = ((css.0 * k).round() as u32, (css.1 * k).round() as u32);
             let g = (TOAST_MARGIN * k).round() as i32;
             let r = Rect {
                 x: wa.position.x + wa.size.width as i32 - tw as i32 - g,
@@ -152,7 +175,7 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
             };
             place(&w, r, false);
         }
-        std::thread::sleep(Duration::from_millis(ms));
+        std::thread::sleep(TOAST_MAX);
         if TOAST.lock().unwrap().as_ref().is_some_and(|t| t.0 == id) {
             let _ = w.destroy();
         }
@@ -165,7 +188,7 @@ pub fn notify(app: &AppHandle, title: &str, body: &str) {
 
 fn fail(app: &AppHandle, msg: &str) {
     eprintln!("shutter: {msg}");
-    toast(app, "err", "Hata", msg, None);
+    toast(app, "err", &t("toast.error"), msg, None);
 }
 
 /// An error the page could not show itself (a file that is gone, a folder that will not open).
@@ -175,7 +198,7 @@ pub fn warn(app: &AppHandle, title: &str, body: &str) {
 
 #[tauri::command]
 pub fn report_error(app: AppHandle, msg: String) {
-    warn(&app, "Hata", &msg);
+    warn(&app, &t("toast.error"), &msg);
 }
 
 #[tauri::command]
@@ -188,7 +211,7 @@ pub fn toast_close(app: AppHandle) {
     close_toasts(&app);
 }
 
-fn hwnd(w: &WebviewWindow) -> Option<HWND> {
+pub fn hwnd(w: &WebviewWindow) -> Option<HWND> {
     w.hwnd().ok().map(|h| HWND(h.0))
 }
 
@@ -203,12 +226,15 @@ fn place(w: &WebviewWindow, r: Rect, activate: bool) {
     }
 }
 
-/// Keeps the window out of screenshots and recordings, and a click on it from taking the focus.
-fn overlay(w: &WebviewWindow) {
+/// Keeps a click on the window from taking the focus and, with `hide`, the window out of
+/// screenshots and recordings.
+fn overlay(w: &WebviewWindow, hide: bool) {
     if let Some(h) = hwnd(w) {
         // SAFETY: plain calls on a window this process owns; failing only leaves it capturable.
         unsafe {
-            let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+            if hide {
+                let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+            }
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
         }
@@ -236,6 +262,25 @@ fn monitor_rect(m: &tauri::Monitor) -> Rect {
     Rect { x: m.position().x, y: m.position().y, w: m.size().width, h: m.size().height }
 }
 
+/// The screen that holds the middle of `r`, else the main one.
+fn screen_of(app: &AppHandle, r: Rect) -> Option<tauri::Monitor> {
+    let (x, y) = (r.x + r.w as i32 / 2, r.y + r.h as i32 / 2);
+    let all = app.available_monitors().ok()?;
+    let on = |m: &tauri::Monitor| {
+        let b = monitor_rect(m);
+        x >= b.x && x < b.right() && y >= b.y && y < b.bottom()
+    };
+    all.into_iter().find(on).or_else(|| app.primary_monitor().ok().flatten())
+}
+
+/// All screens together.
+fn desktop(app: &AppHandle) -> Option<Rect> {
+    app.available_monitors().ok()?.iter().map(monitor_rect).reduce(|a, b| {
+        let (x, y) = (a.x.min(b.x), a.y.min(b.y));
+        Rect { x, y, w: (a.right().max(b.right()) - x) as u32, h: (a.bottom().max(b.bottom()) - y) as u32 }
+    })
+}
+
 fn overlay_window(app: &AppHandle, label: &str, page: &str) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::new(app, label, WebviewUrl::App(page.into()))
         .title(capture::APP_NAME)
@@ -247,39 +292,97 @@ fn overlay_window(app: &AppHandle, label: &str, page: &str) -> tauri::Result<Web
         .always_on_top(true)
         .visible(false)
         .data_directory(capture::data_dir().join("webview"))
+        // only the webcam window asks for anything, and only when the user turned the webcam on
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Camera => PermissionResponse::Allow,
+            _ => PermissionResponse::Deny,
+        })
         .build()
 }
 
-/// Starts the area picker (tray, shortcut). A picker or recording already open, or no ffmpeg,
-/// answers with a notification instead.
+/// Starts a capture (window, tray, shortcut): the picker, or straight away when there is nothing
+/// to choose. A picker or recording already open, or no ffmpeg, answers with a notification.
 pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     if !capture::ffmpeg_exe().is_file() {
-        return fail(app, "ffmpeg yok: scripts\\get-ffmpeg.ps1 çalıştır");
+        return fail(app, &t("err.no_ffmpeg"));
     }
+    let s = settings(app);
+    let kind = opts.kind.map_or(if mode == Mode::Shot { s.shot_mode } else { s.video_mode }, String::from);
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
         if g.selecting.is_some() || g.rec.is_some() {
             drop(g);
-            return notify(app, "shutter", "Bir seçim veya kayıt zaten açık");
+            return notify(app, capture::APP_NAME, &t("toast.busy"));
         }
         g.selecting = Some(mode);
         g.reopen = opts.reopen;
-        g.delay = opts.delay.min(30);
+        g.kind = kind.clone();
     }
-    if opts.reopen {
-        if let Some(w) = app.get_webview_window(MAIN) {
-            let _ = w.hide();
-        }
+    let main = app.get_webview_window(MAIN).filter(|_| opts.reopen);
+    if let Some(w) = &main {
+        let _ = w.hide();
     }
+    let skip = main.as_ref().and_then(hwnd).map(|h| h.0 as isize);
     let app = app.clone();
     // windows are built off the event loop thread (building from it can deadlock)
     std::thread::spawn(move || {
+        close_toasts(&app);
+        let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
+        if kind == "full" || (kind == "monitor" && one_screen) {
+            match desktop(&app).and_then(|d| capture::fit_rect(d, d)) {
+                Some(d) => go(&app, mode, &kind, d),
+                None => {
+                    abort_select(&app);
+                    fail(&app, &t("err.screen"));
+                }
+            }
+            return;
+        }
+        state(&app).inner.lock().unwrap().windows = win::list(skip);
         if let Err(e) = open_pickers(&app) {
             abort_select(&app);
             fail(&app, &e.to_string());
         }
     });
+}
+
+/// The choice is made and nothing of ours is on screen any more: wait, then capture `rect`.
+fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect) {
+    std::thread::sleep(PICKER_GONE);
+    let wait = settings(app).delay;
+    if wait > 0 {
+        toast(app, "info", &tx("toast.delay", wait), "", None);
+        std::thread::sleep(Duration::from_secs(wait.into()));
+    }
+    match mode {
+        Mode::Shot => take_shot(app, rect, kind == "scroll"),
+        Mode::Video => start_recording(app, rect),
+    }
+}
+
+#[derive(Serialize)]
+pub struct PickerData {
+    video: bool,
+    kind: String,
+    /// Windows on this screen, topmost first, in its pixels.
+    windows: Vec<win::Window>,
+    width: u32,
+}
+
+/// What picker number `monitor` offers. None while nothing is being picked.
+#[tauri::command]
+pub fn picker_data(monitor: usize, app: AppHandle) -> Option<PickerData> {
+    let b = monitor_rect(app.available_monitors().ok()?.get(monitor)?);
+    let st = state(&app);
+    let g = st.inner.lock().unwrap();
+    let windows = g
+        .windows
+        .iter()
+        .filter(|w| capture::fit_rect(w.rect, b).is_some())
+        .map(|w| win::Window { rect: Rect { x: w.rect.x - b.x, y: w.rect.y - b.y, ..w.rect }, ..w.clone() })
+        .collect();
+    Some(PickerData { video: g.selecting? == Mode::Video, kind: g.kind.clone(), windows, width: b.w })
 }
 
 /// One hidden picker window per screen stays alive between captures, so showing it is instant:
@@ -344,6 +447,7 @@ fn open_pickers(app: &AppHandle) -> tauri::Result<()> {
         let wv: &tauri::Webview = w.as_ref();
         let _ = wv.set_focus();
     }
+    let _ = app.emit("picker", ()); // the pages ask for `picker_data` now
     Ok(())
 }
 
@@ -395,116 +499,210 @@ pub fn capture_abort_select(app: AppHandle) {
 
 /// The picker reports a box in its CSS pixels; `inner_w` is the page's width, which exposes a
 /// webview whose scale has not caught up with the screen.
-#[tauri::command]
-pub fn capture_pick(
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pick {
     monitor: usize,
+    kind: String,
+    /// A window from `picker_data` instead of a box.
+    window: Option<isize>,
     x: f64,
     y: f64,
     w: f64,
     h: f64,
     inner_w: f64,
-    app: AppHandle,
-) -> Result<(), String> {
-    let monitors = app.available_monitors().map_err(|e| e.to_string())?;
-    let m = monitors.get(monitor).ok_or("ekran bulunamadı")?;
-    let bounds = monitor_rect(m);
-    let reported = m.scale_factor();
-    let scale = capture::effective_scale(reported, bounds.w, inner_w);
-    let rect = capture::to_physical((bounds.x, bounds.y), scale, (x, y, w, h));
-    let rect = capture::fit_rect(rect, bounds).ok_or("alan çok küçük")?;
-    let mode = state(&app).inner.lock().unwrap().selecting.ok_or("seçim açık değil")?;
+}
+
+#[tauri::command]
+pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
+    let all = desktop(&app).ok_or_else(|| t("err.screen"))?;
+    let rect = if pick.kind == "full" {
+        capture::fit_rect(all, all)
+    } else if let Some(id) = pick.window {
+        win::activate(id);
+        win::rect(id).and_then(|r| capture::fit_rect(r, all))
+    } else {
+        let monitors = app.available_monitors().map_err(|e| e.to_string())?;
+        let m = monitors.get(pick.monitor).ok_or_else(|| t("err.screen"))?;
+        let b = monitor_rect(m);
+        let scale = capture::effective_scale(m.scale_factor(), b.w, pick.inner_w);
+        capture::fit_rect(capture::to_physical((b.x, b.y), scale, (pick.x, pick.y, pick.w, pick.h)), b)
+    };
+    let rect = rect.ok_or_else(|| t("err.small"))?;
+    let mode = state(&app).inner.lock().unwrap().selecting.ok_or_else(|| t("err.no_pick"))?;
     close_pickers(&app);
-    std::thread::spawn(move || match mode {
-        Mode::Shot => take_shot(&app, rect),
-        Mode::Video => start_recording(&app, rect, bounds, scale),
-    });
+    std::thread::spawn(move || go(&app, mode, &pick.kind, rect));
     Ok(())
 }
 
-fn take_shot(app: &AppHandle, rect: Rect) {
+fn file_name(p: &Path) -> String {
+    p.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+/// The main window's lists are out of date.
+pub fn changed(app: &AppHandle) {
+    let _ = app.emit_to(MAIN, "changed", ());
+}
+
+fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
     let s = settings(app);
-    std::thread::sleep(PICKER_GONE + Duration::from_secs(delay(app)));
     let (dir, ext) = (s.shot_dir(), s.shot_ext());
     let out = dir.join(format!("{}.{ext}", capture::unique_stem(&dir, &s.shot_name, ext)));
-    let res = capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out);
+    let res = if scrolling {
+        toast(app, "info", &t("toast.scrolling"), &t("toast.scrolling_hint"), None);
+        let page = scroll::run(rect).ok_or_else(|| t("err.capture"));
+        close_toasts(app);
+        page.and_then(|img| library::write_image(&img.into(), s.jpg(), &out))
+    } else {
+        capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)
+    };
     state(app).inner.lock().unwrap().selecting = None;
     reopen(app);
     match res {
         Ok(()) => {
-            let copied = s.copy_shot.then(|| copy_to_clipboard(&out).is_ok());
+            changed(app);
+            let copied = if s.copy_shot { library::copy_image(&out) } else { Ok(()) };
+            if let Err(e) = &copied {
+                eprintln!("shutter: clipboard: {e}");
+            }
             if s.notify {
-                let name = out.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                let note = match copied {
-                    Some(true) => " (panoya da kopyalandı)",
-                    Some(false) => " (panoya kopyalanamadı)",
-                    None => "",
+                let title = match copied {
+                    Err(_) => "toast.shot_not_copied",
+                    Ok(()) if s.copy_shot => "toast.shot_copied",
+                    Ok(()) => "toast.shot",
                 };
-                toast(app, "ok", "Ekran görüntüsü kaydedildi", &format!("{name}{note}"), Some(&out));
+                toast(app, "ok", &t(title), &file_name(&out), Some(&out));
+            } else if copied.is_err() {
+                fail(app, &t("err.clipboard"));
             }
         }
         Err(e) => fail(app, &e),
     }
 }
 
-fn copy_to_clipboard(png: &std::path::Path) -> Result<(), String> {
-    let img = image::open(png).map_err(|e| e.to_string())?.to_rgba8();
-    let (width, height) = (img.width() as usize, img.height() as usize);
-    arboard::Clipboard::new()
-        .and_then(|mut c| {
-            c.set_image(arboard::ImageData { width, height, bytes: img.into_raw().into() })
-        })
-        .map_err(|e| e.to_string())
-}
-
-fn delay(app: &AppHandle) -> u64 {
-    state(app).inner.lock().unwrap().delay
-}
-
-fn start_recording(app: &AppHandle, rect: Rect, bounds: Rect, scale: f64) {
-    let s = settings(app);
-    std::thread::sleep(Duration::from_secs(delay(app)));
+fn start_recording(app: &AppHandle, rect: Rect) {
+    let mut s = settings(app);
+    let screen = screen_of(app, rect);
+    let (bounds, scale) = screen.map_or((rect, 1.0), |m| (monitor_rect(&m), m.scale_factor()));
+    if s.webcam && !show_webcam(app, rect, scale) {
+        s.webcam = false;
+        warn(app, &t("err.webcam"), &t("err.webcam_hint"));
+    }
     let dir = s.video_dir();
-    let rec = match capture::start(&capture::ffmpeg_exe(), rect, &s, &dir, &capture::unique_stem(&dir, &s.video_name, "mp4")) {
+    // the name must be free for the MP4 and for the format it may become
+    let stem = {
+        let a = capture::unique_stem(&dir, &s.video_name, &s.video_format);
+        if dir.join(format!("{a}.mp4")).exists() { capture::unique_stem(&dir, &s.video_name, "mp4") } else { a }
+    };
+    let rec = match capture::start(&capture::ffmpeg_exe(), rect, &s, &dir, &stem) {
         Ok(r) => r,
         Err(e) => {
             state(app).inner.lock().unwrap().selecting = None;
+            hide_indicators(app);
             reopen(app);
             return fail(app, &e);
         }
     };
+    let clicks = s.clicks;
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
         g.selecting = None;
-        g.rec = Some(Active { rec });
+        g.rec = Some(Active { rec, settings: s });
     }
-    // indicator first: nothing records without it
+    // nothing records without its indicator
     if let Err(e) = show_indicators(app, rect, bounds, scale) {
         cancel(app);
         return fail(app, &e.to_string());
     }
     crate::refresh_tray(app);
+    changed(app);
+    if clicks {
+        show_clicks(app.clone(), rect, scale);
+    }
     watch(app.clone(), dir);
+}
+
+/// 0 while the webcam page starts, then 1 (picture) or 2 (no camera).
+static CAM_STATE: AtomicU8 = AtomicU8::new(0);
+
+#[tauri::command]
+pub fn cam_state(ok: bool) {
+    CAM_STATE.store(if ok { 1 } else { 2 }, Ordering::Relaxed);
+}
+
+/// Puts the webcam picture in the bottom right corner of the area, where it is recorded with the
+/// rest. Waits for the camera; false when there is none.
+fn show_webcam(app: &AppHandle, rect: Rect, scale: f64) -> bool {
+    CAM_STATE.store(0, Ordering::Relaxed);
+    let Ok(w) = overlay_window(app, CAM, "capture-cam.html") else { return false };
+    overlay(&w, false);
+    // never more than a third of the area
+    let k = scale.min(f64::from(rect.w) / 3.0 / CAM_SIZE.0).min(f64::from(rect.h) / 3.0 / CAM_SIZE.1);
+    let (cw, ch) = ((CAM_SIZE.0 * k) as u32, (CAM_SIZE.1 * k) as u32);
+    let gap = (16.0 * k) as i32;
+    place(&w, Rect { x: rect.right() - cw as i32 - gap, y: rect.bottom() - ch as i32 - gap, w: cw, h: ch }, false);
+    for _ in 0..80 {
+        std::thread::sleep(Duration::from_millis(100));
+        match CAM_STATE.load(Ordering::Relaxed) {
+            0 => {}
+            1 => return true,
+            _ => break,
+        }
+    }
+    let _ = w.destroy();
+    false
+}
+
+/// Moves a ring to every mouse click inside `rect` until the recording ends.
+fn show_clicks(app: AppHandle, rect: Rect, scale: f64) {
+    std::thread::spawn(move || {
+        let Ok(w) = overlay_window(&app, CLICK, "capture-click.html") else { return };
+        overlay(&w, false);
+        no_transitions(&w);
+        let _ = w.set_ignore_cursor_events(true);
+        let side = (CLICK_SIZE * scale) as u32;
+        let mut was_down = true;
+        while state(&app).is_recording() {
+            std::thread::sleep(Duration::from_millis(15));
+            let mut p = POINT::default();
+            // SAFETY: reads the mouse; `p` outlives the call.
+            let down = unsafe {
+                let _ = GetCursorPos(&mut p);
+                GetAsyncKeyState(VK_LBUTTON.0.into()) < 0 || GetAsyncKeyState(VK_RBUTTON.0.into()) < 0
+            };
+            let inside = p.x >= rect.x && p.x < rect.right() && p.y >= rect.y && p.y < rect.bottom();
+            if down && !was_down && inside {
+                place(&w, Rect { x: p.x - side as i32 / 2, y: p.y - side as i32 / 2, w: side, h: side }, false);
+                let _ = w.emit_to(CLICK, "click", ());
+            }
+            was_down = down;
+        }
+        let _ = w.destroy();
+    });
 }
 
 fn show_indicators(app: &AppHandle, rect: Rect, bounds: Rect, scale: f64) -> tauri::Result<()> {
     let (outer, hole) = capture::frame_window(rect);
     let frame = overlay_window(app, FRAME, "capture-frame.html")?;
-    overlay(&frame);
+    overlay(&frame, true);
     place(&frame, outer, false);
     punch(&frame, (outer.w, outer.h), hole);
     let _ = frame.set_ignore_cursor_events(true);
 
     let size = ((BAR_SIZE.0 * scale).round() as u32, (BAR_SIZE.1 * scale).round() as u32);
-    let (x, y) = capture::place_bar(rect, size, bounds).unwrap_or_else(|| capture::place_bar_inside(rect, size));
+    let (x, y) = capture::place_bar(rect, size, bounds).unwrap_or_else(|| {
+        // an area over several screens: the middle of it may be between two of them
+        capture::place_bar_inside(capture::fit_rect(rect, bounds).unwrap_or(rect), size)
+    });
     let bar = overlay_window(app, BAR, "capture-bar.html")?;
-    overlay(&bar);
+    overlay(&bar, true);
     place(&bar, Rect { x, y, w: size.0, h: size.1 }, false);
     Ok(())
 }
 
 fn hide_indicators(app: &AppHandle) {
-    for label in [BAR, FRAME] {
+    for label in [BAR, FRAME, CAM] {
         if let Some(w) = app.get_webview_window(label) {
             let _ = w.destroy();
         }
@@ -549,6 +747,7 @@ fn take(app: &AppHandle) -> Option<Active> {
     if a.is_some() {
         hide_indicators(app);
         crate::refresh_tray(app);
+        changed(app);
     }
     a
 }
@@ -557,19 +756,29 @@ fn take(app: &AppHandle) -> Option<Active> {
 fn finish(app: &AppHandle, why: Option<Why>) {
     let Some(a) = take(app) else { return };
     reopen(app);
+    if a.settings.video_format != "mp4" {
+        notify(app, &t("toast.converting"), &a.settings.video_format.to_uppercase());
+    }
     match a.rec.stop() {
-        Ok(path) => {
-            let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            let body = match why {
-                None => name,
-                Some(Why::Limit) => format!("{name} (süre veya boyut sınırı doldu)"),
-                Some(Why::Disk) => format!("{name} (disk doluyordu, durduruldu)"),
-            };
-            if why.is_some() || settings(app).notify {
-                toast(app, "ok", "Video kaydedildi", &body, Some(&path));
+        Ok(capture::Saved { path, note }) => {
+            changed(app);
+            let title = t(match why {
+                None => "toast.video",
+                Some(Why::Limit) => "toast.video_limit",
+                Some(Why::Disk) => "toast.video_disk",
+            });
+            if let Some(n) = note {
+                toast(app, "err", &title, &n, None); // the file is there, but not as asked for
+            } else if why.is_some() || a.settings.notify {
+                toast(app, "ok", &title, &file_name(&path), Some(&path));
+            } else {
+                close_toasts(app);
             }
         }
-        Err(e) => fail(app, &e),
+        Err(e) => {
+            changed(app);
+            fail(app, &e);
+        }
     }
 }
 
@@ -595,15 +804,37 @@ pub fn toggle_video(app: &AppHandle) {
     }
 }
 
+/// Pause button and shortcut.
+pub fn toggle_pause(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let res = match state(&app).inner.lock().unwrap().rec.as_mut() {
+            Some(a) if a.rec.paused() => a.rec.resume(),
+            Some(a) => a.rec.pause(),
+            None => return,
+        };
+        crate::refresh_tray(&app);
+        if let Err(e) = res {
+            fail(&app, &e);
+        }
+    });
+}
+
+#[tauri::command]
+pub fn capture_pause(app: AppHandle) {
+    toggle_pause(&app);
+}
+
+/// The main window's capture buttons.
+#[tauri::command]
+pub fn new_capture(app: AppHandle, video: bool, kind: String) {
+    let kind = capture::KINDS.into_iter().find(|k| *k == kind);
+    begin(&app, if video { Mode::Video } else { Mode::Shot }, Opts { reopen: true, kind });
+}
+
 /// App exit: a running recording is finished properly (its file stays playable).
 pub fn shutdown(app: &AppHandle) {
     finish(app, None);
-}
-
-pub fn open_video_dir(app: &AppHandle) {
-    let dir = settings(app).video_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::process::Command::new("explorer").arg(dir).spawn();
 }
 
 #[tauri::command]
@@ -616,188 +847,15 @@ pub fn capture_cancel(app: AppHandle) {
     std::thread::spawn(move || cancel(&app));
 }
 
-/// Seconds recorded so far (the control bar's timer); None when nothing records.
-#[tauri::command]
+/// The running recording; None when nothing records. Off the main thread: a pause may hold the
+/// lock for a moment.
+#[tauri::command(async)]
 pub fn capture_status(app: AppHandle) -> Option<Status> {
-    state(&app).inner.lock().unwrap().rec.as_ref().map(|a| Status { secs: a.rec.elapsed().as_secs() })
-}
-
-#[derive(Serialize)]
-pub struct Item {
-    name: String,
-    path: String,
-    video: bool,
-    /// Seconds since the file was last written.
-    age: u64,
-    bytes: u64,
-}
-
-/// The newest captures of both folders, newest first.
-#[tauri::command]
-pub fn recent(app: AppHandle) -> Result<Vec<Item>, String> {
-    let s = settings(&app);
-    let mut items: Vec<(std::time::SystemTime, Item)> = Vec::new();
-    for (dir, video) in [(s.video_dir(), true), (s.shot_dir(), false)] {
-        let exts: &[&str] = if video { &["mp4"] } else { &["png", "jpg"] };
-        let rd = match std::fs::read_dir(&dir) {
-            Ok(rd) => rd,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(format!("klasör okunamadı: {} ({e})", dir.display())),
-        };
-        for e in rd.flatten() {
-            let p = e.path();
-            if !p.extension().is_some_and(|x| exts.iter().any(|y| x == *y)) {
-                continue;
-            }
-            let Ok(m) = e.metadata() else { continue };
-            let t = m.modified().unwrap_or(std::time::UNIX_EPOCH);
-            items.push((
-                t,
-                Item {
-                    name: e.file_name().to_string_lossy().into_owned(),
-                    path: p.to_string_lossy().into_owned(),
-                    video,
-                    age: t.elapsed().map_or(0, |d| d.as_secs()),
-                    bytes: m.len(),
-                },
-            ));
-        }
-    }
-    items.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(items.into_iter().take(20).map(|(_, i)| i).collect())
-}
-
-/// Only files inside the capture folders may be opened from the page.
-fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
-    let s = settings(app);
-    let p = std::fs::canonicalize(path).map_err(|e| e.to_string())?;
-    for d in [s.video_dir(), s.shot_dir()] {
-        if p.is_file() && std::fs::canonicalize(d).is_ok_and(|d| p != d && p.starts_with(d)) {
-            return Ok(p);
-        }
-    }
-    Err("dosya shutter klasöründe değil".into())
-}
-
-#[tauri::command]
-pub fn open_path(app: AppHandle, path: String) -> Result<(), String> {
-    let p = own_file(&app, &path)?;
-    // explorer opens the file with its default program; no shell sees the name (cmd would
-    // run the part after an `&`)
-    std::process::Command::new("explorer")
-        .arg(p)
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn reveal(app: AppHandle, path: String) -> Result<(), String> {
-    let p = own_file(&app, &path)?;
-    std::process::Command::new("explorer")
-        .arg(format!("/select,{}", p.display()))
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// The main window's "Yeni" button. `video` picks the mode, `delay` is in seconds.
-#[tauri::command]
-pub fn new_capture(app: AppHandle, video: bool, delay: u64) {
-    let mode = if video { Mode::Video } else { Mode::Shot };
-    begin(&app, mode, Opts { reopen: true, delay });
-}
-
-/// "Klasörü aç" in the main window: the folder of the selected kind.
-#[tauri::command]
-pub fn open_dir(app: AppHandle, video: bool) {
-    let s = settings(&app);
-    let dir = if video { s.video_dir() } else { s.shot_dir() };
-    let _ = std::fs::create_dir_all(&dir);
-    let _ = std::process::Command::new("explorer").arg(dir).spawn();
-}
-
-#[derive(Serialize)]
-pub struct Full {
-    settings: Settings,
-    shot_default: String,
-    video_default: String,
-}
-
-#[tauri::command]
-pub fn get_settings(app: AppHandle) -> Full {
-    Full {
-        settings: settings(&app),
-        shot_default: capture::default_shot_dir().to_string_lossy().into_owned(),
-        video_default: capture::default_video_dir().to_string_lossy().into_owned(),
-    }
-}
-
-/// Saves the settings and re-registers the shortcuts. Returns what could not be applied.
-#[tauri::command]
-pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, String> {
-    let s = settings.normalized();
-    if !s.shot_key.is_empty() && s.shot_key.eq_ignore_ascii_case(&s.video_key) {
-        return Err("iki kısayol aynı olamaz".into());
-    }
-    for d in [s.shot_dir(), s.video_dir()] {
-        if bad_dir(&d) {
-            return Err(format!("bu klasör seçilemez: {}", d.display()));
-        }
-    }
-    s.save()?;
-    *app.state::<Mutex<Settings>>().lock().unwrap() = s;
-    allow_dirs(&app);
-    Ok(crate::apply_hotkeys(&app))
-}
-
-/// A drive root or a system folder: the page may delete inside the capture folders, so these never qualify.
-fn bad_dir(d: &std::path::Path) -> bool {
-    d.parent().is_none()
-        || ["WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
-            .iter()
-            .filter_map(std::env::var_os)
-            .any(|v| d.starts_with(v))
-}
-
-/// Shortcuts off while the page records a new key (the old one would start a capture), back on after.
-#[tauri::command]
-pub fn set_hotkeys(app: AppHandle, on: bool) {
-    if on {
-        crate::apply_hotkeys(&app);
-    } else {
-        crate::pause_hotkeys(&app);
-    }
-}
-
-/// The name a template gives right now, for the live preview in the settings.
-#[tauri::command]
-pub fn preview_name(template: String, ext: String) -> String {
-    format!("{}.{ext}", capture::render_name(&template, &capture::now(), 1))
-}
-
-#[tauri::command(async)]
-pub async fn pick_dir(app: AppHandle, start: String) -> Option<String> {
-    use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file();
-    if !start.is_empty() {
-        d = d.set_directory(start);
-    }
-    d.blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned())
-}
-
-/// Moves a capture to the recycle bin.
-#[tauri::command(async)]
-pub fn delete_path(app: AppHandle, path: String) -> Result<(), String> {
-    let p = own_file(&app, &path)?;
-    trash::delete(p).map_err(|e| e.to_string())
-}
-
-/// The page may show files from the capture folders (thumbnails); nothing else.
-pub fn allow_dirs(app: &AppHandle) {
-    let s = settings(app);
-    for d in [s.shot_dir(), s.video_dir()] {
-        let _ = std::fs::create_dir_all(&d);
-        let _ = app.asset_protocol_scope().allow_directory(&d, true);
-    }
+    state(&app).inner.lock().unwrap().rec.as_ref().map(|a| Status {
+        secs: a.rec.elapsed().as_secs(),
+        paused: a.rec.paused(),
+        mic: a.settings.mic,
+        system: a.settings.system_audio,
+        webcam: a.settings.webcam,
+    })
 }

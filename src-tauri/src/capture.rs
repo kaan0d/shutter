@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::audio::{self, Audio};
+use crate::i18n::{t, tx};
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const APP_NAME: &str = "shutter";
 /// Smallest captured side in physical pixels.
@@ -29,7 +32,7 @@ pub const FRAME_GAP: u32 = 3;
 pub const FRAME_W: u32 = 2;
 
 /// Pixels on the virtual desktop (physical), the unit gdigrab works in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -79,7 +82,36 @@ pub struct Settings {
     /// Global shortcuts like "Ctrl+Alt+S"; empty is off.
     pub shot_key: String,
     pub video_key: String,
+    pub full_key: String,
+    pub window_key: String,
+    pub scroll_key: String,
+    pub pause_key: String,
+    /// "auto" (language of Windows), "en" or "tr".
+    pub lang: String,
+    /// Start with Windows, in the tray.
+    pub autostart: bool,
+    /// The close button hides the window; off, it ends the app.
+    pub close_to_tray: bool,
+    /// What the picker starts with: see `KINDS`.
+    pub shot_mode: String,
+    pub video_mode: String,
+    /// Seconds between the choice and the capture, 0..=10.
+    pub delay: u8,
+    /// Highest video height; 0 keeps the size of the area.
+    pub max_height: u16,
+    pub mic: bool,
+    pub system_audio: bool,
+    pub webcam: bool,
+    /// Show a ring where the mouse is clicked.
+    pub clicks: bool,
+    /// "mp4", "webm" or "gif".
+    pub video_format: String,
 }
+
+/// Ways to choose what is captured. "scroll" is for screenshots only.
+pub const KINDS: [&str; 5] = ["region", "window", "monitor", "full", "scroll"];
+pub const VIDEO_EXTS: [&str; 3] = ["mp4", "webm", "gif"];
+pub const SHOT_EXTS: [&str; 3] = ["png", "jpg", "jpeg"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -98,6 +130,22 @@ impl Default for Settings {
             notify: true,
             shot_key: "Ctrl+Alt+S".into(),
             video_key: "Ctrl+Alt+R".into(),
+            full_key: "Ctrl+Alt+F".into(),
+            window_key: "Ctrl+Alt+W".into(),
+            scroll_key: String::new(),
+            pause_key: "Ctrl+Alt+P".into(),
+            lang: "auto".into(),
+            autostart: false,
+            close_to_tray: true,
+            shot_mode: "region".into(),
+            video_mode: "region".into(),
+            delay: 0,
+            max_height: 0,
+            mic: false,
+            system_audio: false,
+            webcam: false,
+            clicks: false,
+            video_format: "mp4".into(),
         }
     }
 }
@@ -143,9 +191,41 @@ impl Settings {
                 *dir = None;
             }
         }
-        self.shot_key = self.shot_key.trim().to_string();
-        self.video_key = self.video_key.trim().to_string();
+        for key in self.keys_mut() {
+            *key = key.trim().to_string();
+        }
+        if !["auto", "en", "tr"].contains(&self.lang.as_str()) {
+            self.lang = d.lang;
+        }
+        if !KINDS.contains(&self.shot_mode.as_str()) {
+            self.shot_mode = d.shot_mode;
+        }
+        if !KINDS[..4].contains(&self.video_mode.as_str()) {
+            self.video_mode = d.video_mode;
+        }
+        if !VIDEO_EXTS.contains(&self.video_format.as_str()) {
+            self.video_format = d.video_format;
+        }
+        self.delay = self.delay.min(10);
+        if ![0, 720, 1080, 1440].contains(&self.max_height) {
+            self.max_height = 0;
+        }
         self
+    }
+
+    fn keys_mut(&mut self) -> [&mut String; 6] {
+        [
+            &mut self.shot_key,
+            &mut self.full_key,
+            &mut self.window_key,
+            &mut self.scroll_key,
+            &mut self.video_key,
+            &mut self.pause_key,
+        ]
+    }
+
+    pub fn keys(&self) -> [&String; 6] {
+        [&self.shot_key, &self.full_key, &self.window_key, &self.scroll_key, &self.video_key, &self.pause_key]
     }
 
     pub fn max_secs(&self) -> u64 {
@@ -239,16 +319,22 @@ pub fn now() -> Now {
     Now { year: t.wYear, month: t.wMonth, day: t.wDay, hour: t.wHour, minute: t.wMinute, second: t.wSecond }
 }
 
-/// Fills a name template: {tarih} 2026-11-08, {saat} 142530, {yıl} {ay} {gün}, {sayaç} `n`.
+/// Fills a name template: {tarih} 2026-11-08, {saat} 142530, {yıl} {ay} {gün}, {sayaç} `n`; the English
+/// names {date} {time} {year} {month} {day} {n} mean the same.
 /// Characters Windows does not allow in a file name become `_`.
 pub fn render_name(template: &str, t: &Now, n: u32) -> String {
-    let name = template
+    let name = english_tokens(template)
         .replace("{tarih}", &format!("{:04}-{:02}-{:02}", t.year, t.month, t.day))
         .replace("{saat}", &format!("{:02}{:02}{:02}", t.hour, t.minute, t.second))
         .replace("{yıl}", &format!("{:04}", t.year))
         .replace("{ay}", &format!("{:02}", t.month))
         .replace("{gün}", &format!("{:02}", t.day))
         .replace("{sayaç}", &n.to_string());
+    clean_name(&name)
+}
+
+/// `name` with everything Windows does not allow in a file name replaced.
+pub fn clean_name(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
@@ -257,11 +343,17 @@ pub fn render_name(template: &str, t: &Now, n: u32) -> String {
     if clean.is_empty() { "capture".into() } else { clean }
 }
 
+fn english_tokens(template: &str) -> String {
+    [("{date}", "{tarih}"), ("{time}", "{saat}"), ("{year}", "{yıl}"), ("{month}", "{ay}"), ("{day}", "{gün}"), ("{n}", "{sayaç}")]
+        .iter()
+        .fold(template.to_string(), |s, (en, tr)| s.replace(en, tr))
+}
+
 /// A file name (no extension) from `template` that is not taken in `dir`: with {sayaç} the first
 /// free number, otherwise "-2", "-3" ... after a clash.
 pub fn unique_stem(dir: &Path, template: &str, ext: &str) -> String {
     let t = now();
-    let counted = template.contains("{sayaç}");
+    let counted = english_tokens(template).contains("{sayaç}");
     let first = render_name(template, &t, 1);
     for n in 1u32..10_000 {
         let stem = match (counted, n) {
@@ -366,15 +458,32 @@ fn input_args(r: Rect, fps: Option<u8>, cursor: bool) -> Vec<OsString> {
     a
 }
 
-/// ffmpeg arguments (without the program name) for recording `r` into `out`.
-pub fn build_args(r: Rect, s: &Settings, out: &Path) -> Vec<OsString> {
+/// The size of the video: `r`, or smaller when it is higher than `max_height` (0: no limit).
+pub fn video_size(r: Rect, max_height: u16) -> (u32, u32) {
+    let max = u32::from(max_height);
+    if max == 0 || r.h <= max {
+        return (r.w, r.h);
+    }
+    (even_down((u64::from(r.w) * u64::from(max) / u64::from(r.h)) as u32).max(2), max)
+}
+
+/// ffmpeg arguments (without the program name) for recording `r` into `out`. `secs` is the time
+/// left until the limit. There is no sound in it, see `audio.rs`.
+pub fn build_args(r: Rect, s: &Settings, secs: u64, out: &Path) -> Vec<OsString> {
     let s = s.clone().normalized();
     let mut a = input_args(r, Some(s.fps), s.cursor);
+    // the summary of the input carries the time of the first picture
+    a.splice(1..3, ["-nostats", "-loglevel", "info"].map(OsString::from));
+    a.push("-an".into());
     // output side: the safety limits end the file cleanly on their own
-    a.extend(["-t".into(), s.max_secs().to_string().into()]);
+    a.extend(["-t".into(), secs.to_string().into()]);
     a.extend(["-fs".into(), MAX_BYTES.to_string().into()]);
-    a.extend(["-an", "-c:v", "libopenh264", "-b:v"].map(OsString::from));
-    a.push(format!("{}k", bitrate_bps(r.w, r.h, s.fps, &s.video_quality) / 1000).into());
+    let (w, h) = video_size(r, s.max_height);
+    if (w, h) != (r.w, r.h) {
+        a.extend(["-vf".into(), format!("scale={w}:{h}").into()]);
+    }
+    a.extend(["-c:v", "libopenh264", "-b:v"].map(OsString::from));
+    a.push(format!("{}k", bitrate_bps(w, h, s.fps, &s.video_quality) / 1000).into());
     a.extend(["-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "+faststart"].map(OsString::from));
     a.push(out.into());
     a
@@ -492,143 +601,120 @@ fn join_job(child: &Child) {
 /// One picture of `r` into `out` (PNG, or JPG when `jpg` is a quality).
 pub fn shot(ffmpeg: &Path, r: Rect, cursor: bool, jpg: Option<u8>, out: &Path) -> Result<(), String> {
     if let Some(d) = out.parent() {
-        std::fs::create_dir_all(d).map_err(|e| format!("klasör açılamadı: {e}"))?;
+        std::fs::create_dir_all(d).map_err(|e| tx("err.folder", e))?;
     }
-    let o = ffmpeg_cmd(ffmpeg)
-        .args(shot_args(r, cursor, jpg, out))
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| format!("ffmpeg başlamadı: {e}"))?;
-    if o.status.success() && out.metadata().is_ok_and(|m| m.len() > 0) {
-        return Ok(());
-    }
-    let _ = std::fs::remove_file(out);
-    Err(String::from_utf8_lossy(&o.stderr).trim().lines().last().unwrap_or("ffmpeg hata verdi").to_string())
+    run_ffmpeg(ffmpeg, shot_args(r, cursor, jpg, out), out)
 }
 
-/// A running recording.
-pub struct Recording {
+/// Joins a video with the raw sound that started `skip` seconds before it.
+fn sound_args(video: &Path, sound: &Path, skip: f64, out: &Path) -> Vec<OsString> {
+    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].map(OsString::from).into();
+    a.push(video.into());
+    a.extend(["-ss", &format!("{:.3}", skip.max(0.0)), "-f", "s16le", "-ar", "48000", "-ac", "2", "-i"].map(OsString::from));
+    a.push(sound.into());
+    a.extend(["-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest"].map(OsString::from));
+    a.extend(["-movflags", "+faststart", "-f", "mp4"].map(OsString::from));
+    a.push(out.into());
+    a
+}
+
+/// The clock time of the first picture, from the line ffmpeg prints about a screen input.
+fn first_frame(line: &str) -> Option<f64> {
+    line.split("Duration: N/A, start: ").nth(1)?.split(',').next()?.trim().parse().ok()
+}
+
+/// One ffmpeg run writing one file. Dropping it kills ffmpeg and removes the file.
+struct Segment {
     child: Child,
     stdin: Option<ChildStdin>,
     started: Instant,
     part: PathBuf,
-    dest: PathBuf,
     tail: Arc<Mutex<Vec<String>>>,
     done: bool,
+    audio: Option<Audio>,
+    /// Clock time of the first picture.
+    first: Arc<Mutex<Option<f64>>>,
 }
 
-/// Starts recording `r` into `<dir>\<stem>.mp4` (written as `.part` and renamed when it is
-/// finished). Refuses with too little free space.
-pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Result<Recording, String> {
-    if r.w < MIN_SIDE || r.h < MIN_SIDE {
-        return Err("alan çok küçük".into());
-    }
-    std::fs::create_dir_all(dir).map_err(|e| format!("klasör açılamadı: {e}"))?;
-    if free_bytes(dir).is_some_and(|f| f < MIN_FREE) {
-        return Err("diskte 1 GB'dan az yer var".into());
-    }
-    let dest = dir.join(format!("{stem}.mp4"));
-    let part = dir.join(format!("{stem}.mp4.part"));
-    let mut child = ffmpeg_cmd(ffmpeg)
-        .args(build_args(r, s, &part))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("ffmpeg başlamadı: {e}"))?;
-    join_job(&child);
-    let tail = Arc::new(Mutex::new(Vec::<String>::new()));
-    if let Some(stderr) = child.stderr.take() {
-        let tail = tail.clone();
-        std::thread::spawn(move || {
-            use std::io::BufRead;
-            for l in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
-                let mut t = tail.lock().unwrap();
-                t.push(l.trim().to_string());
-                if t.len() > 4 {
-                    t.remove(0);
+impl Segment {
+    fn start(ffmpeg: &Path, r: Rect, s: &Settings, secs: u64, part: PathBuf) -> Result<Self, String> {
+        let audio = if s.mic || s.system_audio {
+            Some(audio::start(s.mic, s.system_audio, &with_suffix(&part, ".pcm")).map_err(t)?)
+        } else {
+            None
+        };
+        let mut child = ffmpeg_cmd(ffmpeg)
+            .args(build_args(r, s, secs, &part))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| tx("err.ffmpeg_start", e))?;
+        join_job(&child);
+        let tail = Arc::new(Mutex::new(Vec::<String>::new()));
+        let first = Arc::new(Mutex::new(None));
+        if let Some(stderr) = child.stderr.take() {
+            let (tail, first) = (tail.clone(), first.clone());
+            std::thread::spawn(move || {
+                use std::io::BufRead;
+                for l in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if let Some(at) = first_frame(&l) {
+                        *first.lock().unwrap() = Some(at);
+                    }
+                    let mut t = tail.lock().unwrap();
+                    t.push(l.trim().to_string());
+                    if t.len() > 4 {
+                        t.remove(0);
+                    }
                 }
-            }
-        });
-    }
-    let stdin = child.stdin.take();
-    Ok(Recording {
-        child,
-        stdin,
-        started: Instant::now(),
-        part,
-        dest,
-        tail,
-        done: false,
-    })
-}
-
-impl Recording {
-    pub fn elapsed(&self) -> Duration {
-        self.started.elapsed()
+            });
+        }
+        let stdin = child.stdin.take();
+        Ok(Segment { child, stdin, started: Instant::now(), part, tail, done: false, audio, first })
     }
 
-    /// Bytes written so far.
-    pub fn size(&self) -> u64 {
-        std::fs::metadata(&self.part).map_or(0, |m| m.len())
-    }
-
-    /// ffmpeg has ended on its own (time or size limit reached, or it failed).
-    pub fn has_ended(&mut self) -> bool {
-        self.child.try_wait().ok().flatten().is_some()
-    }
-
-    fn last_error(&self) -> String {
-        self.tail.lock().unwrap().last().cloned().unwrap_or_default()
-    }
-
-    /// Asks ffmpeg to finish with `q`; kills it after `STOP_WAIT`. True when it ended by itself.
-    fn finish_child(&mut self) -> bool {
+    /// Asks ffmpeg to finish with `q`, kills it after `STOP_WAIT`, and adds the sound. Returns
+    /// the file, and false when the sound could not be added.
+    fn finish(mut self, ffmpeg: &Path) -> Result<(PathBuf, bool), String> {
         if let Some(mut si) = self.stdin.take() {
             let _ = si.write_all(b"q");
             let _ = si.flush();
         }
         let t0 = Instant::now();
-        while t0.elapsed() < STOP_WAIT {
-            if self.child.try_wait().ok().flatten().is_some() {
-                self.done = true;
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(40));
+        let mut clean = false;
+        while !clean && t0.elapsed() < STOP_WAIT {
+            clean = self.child.try_wait().ok().flatten().is_some();
+            std::thread::sleep(Duration::from_millis(40)); // also lets the stderr reader drain
         }
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-        self.done = true;
-        false
-    }
-
-    /// Ends the recording and moves the file into place. A killed file has no index at the end
-    /// and is removed.
-    pub fn stop(mut self) -> Result<PathBuf, String> {
-        let clean = self.finish_child();
-        std::thread::sleep(Duration::from_millis(50)); // let the stderr reader drain
         if !clean {
             // the file has no index and may not play, but it is the recording: keep it
-            return Err(format!("ffmpeg kapanmadı; yarım dosya saklandı: {}", self.part.display()));
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.done = true;
+            return Err(tx("err.ffmpeg_hung", self.part.display()));
         }
-        if self.size() == 0 {
-            let _ = std::fs::remove_file(&self.part);
-            return Err(self.last_error());
+        if file_len(&self.part) == 0 {
+            let last = self.tail.lock().unwrap().last().cloned();
+            return Err(last.unwrap_or_else(|| t("err.ffmpeg"))); // Drop removes the empty file
         }
-        std::fs::rename(&self.part, &self.dest).map_err(|e| e.to_string())?;
-        Ok(self.dest.clone())
-    }
-
-    /// Ends the recording and throws the file away.
-    pub fn cancel(mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
         self.done = true;
-        let _ = std::fs::remove_file(&self.part);
+        let part = self.part.clone();
+        let Some(audio) = &mut self.audio else { return Ok((part, true)) };
+        let skip = self.first.lock().unwrap().map_or(0.0, |at| at - audio.started);
+        let mixed = with_suffix(&part, ".mix");
+        let res = audio
+            .finish()
+            .map_err(|e| e.to_string())
+            .and_then(|()| run_ffmpeg(ffmpeg, sound_args(&part, &audio.file, skip, &mixed), &mixed))
+            .and_then(|()| std::fs::rename(&mixed, &part).map_err(|e| e.to_string()));
+        if let Err(e) = &res {
+            eprintln!("shutter: sound: {e}");
+        }
+        Ok((part, res.is_ok()))
     }
 }
 
-impl Drop for Recording {
+impl Drop for Segment {
     fn drop(&mut self) {
         if !self.done {
             let _ = self.child.kill();
@@ -636,6 +722,224 @@ impl Drop for Recording {
             let _ = std::fs::remove_file(&self.part);
         }
     }
+}
+
+fn with_suffix(p: &Path, suffix: &str) -> PathBuf {
+    let mut p = p.as_os_str().to_owned();
+    p.push(suffix);
+    p.into()
+}
+
+fn file_len(p: &Path) -> u64 {
+    std::fs::metadata(p).map_or(0, |m| m.len())
+}
+
+/// A recording: one segment per stretch between pauses, joined when it stops.
+pub struct Recording {
+    seg: Option<Segment>,
+    /// Finished segments, oldest first.
+    parts: Vec<PathBuf>,
+    /// Time in the finished segments.
+    before: Duration,
+    ffmpeg: PathBuf,
+    rect: Rect,
+    settings: Settings,
+    dest: PathBuf,
+    /// What went wrong without losing the recording.
+    note: Option<String>,
+}
+
+/// A finished recording.
+pub struct Saved {
+    pub path: PathBuf,
+    pub note: Option<String>,
+}
+
+/// Starts recording `r` into `<dir>\<stem>.mp4` (written as `.part` and renamed when it is
+/// finished). Refuses with too little free space.
+pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Result<Recording, String> {
+    if r.w < MIN_SIDE || r.h < MIN_SIDE {
+        return Err(t("err.small"));
+    }
+    std::fs::create_dir_all(dir).map_err(|e| tx("err.folder", e))?;
+    if free_bytes(dir).is_some_and(|f| f < MIN_FREE) {
+        return Err(t("err.disk"));
+    }
+    let mut rec = Recording {
+        seg: None,
+        parts: Vec::new(),
+        before: Duration::ZERO,
+        ffmpeg: ffmpeg.into(),
+        rect: r,
+        settings: s.clone(),
+        dest: dir.join(format!("{stem}.mp4")),
+        note: None,
+    };
+    rec.resume()?;
+    Ok(rec)
+}
+
+impl Recording {
+    pub fn elapsed(&self) -> Duration {
+        self.before + self.seg.as_ref().map_or(Duration::ZERO, |s| s.started.elapsed())
+    }
+
+    pub fn paused(&self) -> bool {
+        self.seg.is_none()
+    }
+
+    /// Bytes written so far.
+    pub fn size(&self) -> u64 {
+        self.parts.iter().map(|p| file_len(p)).sum::<u64>() + self.seg.as_ref().map_or(0, |s| file_len(&s.part))
+    }
+
+    /// ffmpeg has ended on its own (time or size limit reached, or it failed).
+    pub fn has_ended(&mut self) -> bool {
+        self.seg.as_mut().is_some_and(|s| s.child.try_wait().ok().flatten().is_some())
+    }
+
+    fn part(&self, suffix: &str) -> PathBuf {
+        with_suffix(&self.dest, &format!(".part{suffix}"))
+    }
+
+    pub fn pause(&mut self) -> Result<(), String> {
+        if let Some(seg) = self.seg.take() {
+            self.before += seg.started.elapsed();
+            let (part, sound) = seg.finish(&self.ffmpeg)?;
+            self.parts.push(part);
+            if !sound {
+                self.note = Some(t("err.audio"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn resume(&mut self) -> Result<(), String> {
+        if self.seg.is_none() {
+            let left = self.settings.max_secs().saturating_sub(self.before.as_secs()).max(1);
+            let suffix = if self.parts.is_empty() { String::new() } else { (self.parts.len() + 1).to_string() };
+            let part = self.part(&suffix);
+            self.seg = Some(Segment::start(&self.ffmpeg, self.rect, &self.settings, left, part)?);
+        }
+        Ok(())
+    }
+
+    /// Ends the recording and moves the file into place, converted when the settings ask for
+    /// WebM or GIF. The MP4 stays when the conversion fails.
+    pub fn stop(mut self) -> Result<Saved, String> {
+        let ended = self.pause();
+        if self.parts.is_empty() {
+            return Err(ended.err().unwrap_or_else(|| t("err.ffmpeg")));
+        }
+        let whole = if self.parts.len() == 1 { self.parts[0].clone() } else { self.join()? };
+        std::fs::rename(&whole, &self.dest).map_err(|e| e.to_string())?;
+        for p in self.parts.drain(..) {
+            let _ = std::fs::remove_file(p); // the joined ones; a single one has just been renamed
+        }
+        if let Err(e) = ended {
+            self.note = Some(e);
+        }
+        let mut path = self.dest.clone();
+        let fmt = self.settings.video_format.as_str();
+        if fmt != "mp4" {
+            let part = self.part("");
+            let out = self.dest.with_extension(fmt);
+            let res = run_ffmpeg(&self.ffmpeg, convert_args(&self.dest, fmt, &part), &part)
+                .and_then(|()| std::fs::rename(&part, &out).map_err(|e| e.to_string()));
+            match res {
+                Ok(()) => {
+                    let _ = std::fs::remove_file(&self.dest);
+                    path = out;
+                }
+                Err(e) => self.note = Some(tx("err.convert", e)),
+            }
+        }
+        Ok(Saved { path, note: self.note.take() })
+    }
+
+    /// Puts the segments one after the other without encoding again.
+    fn join(&self) -> Result<PathBuf, String> {
+        let list = self.part(".txt");
+        let text: String =
+            self.parts.iter().map(|p| format!("file '{}'\n", p.display().to_string().replace('\'', r"'\''"))).collect();
+        std::fs::write(&list, text).map_err(|e| e.to_string())?;
+        let out = self.part(".all");
+        let mut a: Vec<OsString> =
+            ["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"].map(OsString::from).into();
+        a.push(list.clone().into());
+        a.extend(["-c", "copy", "-movflags", "+faststart", "-f", "mp4"].map(OsString::from));
+        a.push(out.clone().into());
+        let res = run_ffmpeg(&self.ffmpeg, a, &out);
+        let _ = std::fs::remove_file(list);
+        res.map(|()| out)
+    }
+
+    /// Ends the recording and throws the files away.
+    pub fn cancel(mut self) {
+        self.seg = None; // Drop kills ffmpeg and removes its file
+        for p in self.parts.drain(..) {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+fn convert_args(from: &Path, fmt: &str, out: &Path) -> Vec<OsString> {
+    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].map(OsString::from).into();
+    a.push(from.into());
+    let rest: &[&str] = if fmt == "gif" {
+        &["-vf", "fps=12,scale='min(iw,960)':-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", "-f", "gif"]
+    } else {
+        &["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-c:a", "libopus", "-f", "webm"]
+    };
+    a.extend(rest.iter().map(OsString::from));
+    a.push(out.into());
+    a
+}
+
+/// Runs ffmpeg to its end; `out` is removed when it fails.
+fn run_ffmpeg(ffmpeg: &Path, args: Vec<OsString>, out: &Path) -> Result<(), String> {
+    let child = ffmpeg_cmd(ffmpeg)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| tx("err.ffmpeg_start", e))?;
+    join_job(&child);
+    let o = child.wait_with_output().map_err(|e| e.to_string())?;
+    if o.status.success() && file_len(out) > 0 {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(out);
+    Err(String::from_utf8_lossy(&o.stderr).trim().lines().last().map_or_else(|| t("err.ffmpeg"), String::from))
+}
+
+/// What the library shows about a video.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Info {
+    pub secs: f64,
+    pub w: u32,
+    pub h: u32,
+    pub fps: f64,
+}
+
+pub fn probe(ffmpeg: &Path, file: &Path) -> Option<Info> {
+    let o = ffmpeg_cmd(ffmpeg).args(["-hide_banner", "-i"]).arg(file).stdin(Stdio::null()).output().ok()?;
+    parse_info(&String::from_utf8_lossy(&o.stderr))
+}
+
+/// Reads the summary ffmpeg prints about an input file.
+fn parse_info(text: &str) -> Option<Info> {
+    let time = text.split("Duration: ").nth(1)?.split(',').next()?;
+    let secs = time.split(':').try_fold(0.0, |all, x| x.trim().parse::<f64>().ok().map(|x| all * 60.0 + x))?;
+    let line = text.lines().find(|l| l.contains(" Video: "))?;
+    let size = |s: &str| {
+        let (w, h) = s.split_whitespace().next()?.split_once('x')?;
+        Some((w.parse().ok()?, h.parse().ok()?))
+    };
+    let (w, h) = line.split(", ").find_map(size)?;
+    let fps = line.split(", ").find_map(|s| s.trim().strip_suffix(" fps")?.parse().ok()).unwrap_or(0.0);
+    Some(Info { secs, w, h, fps })
 }
 
 #[cfg(test)]
@@ -686,7 +990,7 @@ mod tests {
     #[test]
     fn video_args_have_offsets_limits_and_order() {
         let out = Path::new(r"C:\My Videos\a.mp4.part");
-        let a = strings(build_args(R(-1920, 40, 640, 360), &Settings::default(), out));
+        let a = strings(build_args(R(-1920, 40, 640, 360), &Settings::default(), 600, out));
         let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
         assert!(has(&["-f", "gdigrab", "-framerate", "15"]));
         assert!(has(&["-draw_mouse", "1", "-offset_x", "-1920", "-offset_y", "40"]));
@@ -697,6 +1001,27 @@ mod tests {
         assert_eq!(a.last().unwrap(), r"C:\My Videos\a.mp4.part");
         let pos = |k: &str| a.iter().position(|x| x == k).unwrap();
         assert!(pos("-offset_x") < pos("-i") && pos("-i") < pos("-t") && pos("-t") < pos("-c:v"));
+    }
+
+    #[test]
+    fn a_smaller_size_and_the_sound_set_the_arguments() {
+        let s = Settings { max_height: 720, ..Settings::default() };
+        let a = strings(build_args(R(0, 0, 1920, 1080), &s, 5, Path::new("a")));
+        let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
+        assert!(has(&["-vf", "scale=1280:720"]) && has(&["-nostats", "-loglevel", "info"]));
+        let a = strings(sound_args(Path::new("v"), Path::new("p"), 0.25, Path::new("o")));
+        let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
+        assert!(has(&["-i", "v", "-ss", "0.250", "-f", "s16le"]) && has(&["-i", "p", "-map", "0:v"]));
+        assert_eq!(first_frame("  Duration: N/A, start: 1766395623.250000, bitrate: 1 kb/s"), Some(1766395623.25));
+        assert_eq!(video_size(R(0, 0, 1000, 500), 720), (1000, 500));
+        assert_eq!(video_size(R(0, 0, 2561, 1441), 1080).1, 1080);
+    }
+
+    #[test]
+    fn reads_the_file_summary() {
+        let text = "  Duration: 00:01:02.50, start: 0.000000, bitrate: 10 kb/s\n  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p(progressive), 1280x720 [SAR 1:1 DAR 16:9], 9 kb/s, 29.97 fps, 30 tbr\n";
+        assert_eq!(parse_info(text), Some(Info { secs: 62.5, w: 1280, h: 720, fps: 29.97 }));
+        assert_eq!(parse_info("nope"), None);
     }
 
     #[test]
@@ -736,6 +1061,7 @@ mod tests {
         let t = Now { year: 2026, month: 11, day: 8, hour: 14, minute: 25, second: 30 };
         assert_eq!(render_name("ss-{tarih}-{saat}", &t, 1), "ss-2026-11-08-142530");
         assert_eq!(render_name("{yıl}{ay}{gün} #{sayaç}", &t, 7), "20261108 #7");
+        assert_eq!(render_name("{year}{month}{day} #{n} {date}-{time}", &t, 7), "20261108 #7 2026-11-08-142530");
         assert_eq!(render_name("a/b:c*", &t, 1), "a_b_c_");
         assert_eq!(render_name("  .. ", &t, 1), "capture");
         let d = tempfile::tempdir().unwrap();
@@ -797,10 +1123,30 @@ mod tests {
         let s = Settings::default();
         let rec = start(&exe, R(0, 0, 320, 240), &s, d.path(), "t").unwrap();
         std::thread::sleep(Duration::from_secs(2));
-        let out = rec.stop().unwrap();
+        let out = rec.stop().unwrap().path;
         assert_eq!(out, d.path().join("t.mp4"));
         assert!(!d.path().join("t.mp4.part").exists());
         assert!(out.metadata().unwrap().len() > 1000);
+        // two stretches around a pause, with sound, become one file
+        let s = Settings { system_audio: std::env::var_os("SHUTTER_NO_AUDIO").is_none(), ..s };
+        let mut rec = start(&exe, R(0, 0, 800, 500), &s, d.path(), "o'p").unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        rec.pause().unwrap();
+        assert!(rec.paused());
+        rec.resume().unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let Saved { path: out, note } = rec.stop().unwrap();
+        assert_eq!(note, None);
+        let i = probe(&exe, &out).unwrap();
+        assert!((2.0..4.5).contains(&i.secs) && (i.w, i.h) == (800, 500), "{i:?}");
+        // sound must not cost pictures
+        assert!(i.fps > 12.0, "{i:?}");
+        for fmt in ["gif", "webm"] {
+            let part = d.path().join("conv");
+            run_ffmpeg(&exe, convert_args(&out, fmt, &part), &part).unwrap();
+        }
+        std::fs::remove_file(d.path().join("conv")).unwrap();
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 4, "no leftovers");
         let rec = start(&exe, R(0, 0, 320, 240), &s, d.path(), "c").unwrap();
         std::thread::sleep(Duration::from_millis(500));
         rec.cancel();

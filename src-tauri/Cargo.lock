@@ -3204,6 +3204,7 @@ dependencies = [
  "tempfile",
  "trash",
  "windows",
+ "windows-collections",
 ]
 
 [[package]]

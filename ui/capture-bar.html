@@ -1,18 +1,12 @@
 <!doctype html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>shutter</title>
+<title>Shutter</title>
+<link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="capture.css">
-<script src="capture-bar.js" defer></script>
+<script type="module" src="capture-bar.js"></script>
 </head>
-<body>
-<div class="bar" role="region" aria-label="Kayıt">
-  <span>Kayıt</span>
-  <span id="time" class="time" role="timer">00:00</span>
-  <button type="button" id="stop">Durdur</button>
-  <button type="button" id="cancel">İptal</button>
-</div>
-</body>
+<body class="panel"></body>
 </html>
