@@ -5,7 +5,7 @@ import { btn, h, icon, invoke, loadLang, src, t } from './js/core.js';
 const close = () => invoke('toast_close').catch(() => {});
 const d = await invoke('toast_data').catch(() => null);
 await loadLang((await invoke('get_settings')).lang);
-let left = d?.ms ?? 0, over = false;
+let left = d?.ms ?? 0, over = false, busy = false;
 
 const x = () => btn({ icon: 'x', tip: t('ui.close'), kind: 'small ghost', onclick: close });
 const words = (d) => h('div', { class: 'words' }, h('b', null, d.title), d.body && h('span', null, d.body));
@@ -16,6 +16,8 @@ function panel() {
   // `done` is the text that replaces the title; without one the panel closes
   const run = (cmd, done) => async () => {
     left = d.ms;
+    busy = cmd === 'upload_path'; // stays open until the link is there
+    if (busy) top.querySelector('b').textContent = t('share.sending');
     try {
       const res = await invoke(cmd, { path: d.path });
       if (res === false) return;
@@ -25,18 +27,20 @@ function panel() {
       top.replaceChildren(icon('alert'), words({ title: t('toast.error'), body: String(e) }), x());
       card.classList.add('err');
     }
+    busy = false;
   };
   const act = (ic, tip, cmd, done) => btn({ icon: ic, tip: t(tip), title: t(tip), onclick: run(cmd, done) });
   const card = h('div', { class: 'card shot ok' }, top,
     h('button', { type: 'button', class: 'view', 'aria-label': t('act.open'), title: t('act.open'), onclick: run('open_path') }, media),
     h('div', { class: 'acts' },
       d.video ? btn({ label: t('act.play'), icon: 'play', kind: 'primary wide', onclick: run('open_path') }) : btn({ label: t('act.edit'), icon: 'pen', kind: 'primary wide', onclick: run('open_editor') }),
-      act('copy', 'act.copy', 'copy_path', d.video ? 'done.copied_file' : 'done.copied'), !d.video && act('ocr', 'act.text', 'copy_text', 'done.text'), act('save', 'act.save_as', 'save_as', 'done.saved'), act('share', 'act.share', 'share_path'), act('folder', 'act.reveal', 'reveal'), act('trash', 'act.delete', 'delete_path')));
+      act('copy', 'act.copy', 'copy_path', d.video ? 'done.copied_file' : 'done.copied'), !d.video && act('ocr', 'act.text', 'copy_text', 'done.text'), d.link && act('link', 'act.link', 'upload_path', 'done.link'), act('save', 'act.save_as', 'save_as', 'done.saved'), act('share', 'act.share', 'share_path'), act('folder', 'act.reveal', 'reveal'), act('trash', 'act.delete', 'delete_path')));
+  if (d.link && d.auto) run('upload_path', 'done.link')();
   return card;
 }
 if (d) {
   document.body.append(d.path ? panel() : h('div', { class: `card note ${d.kind}`, role: d.kind === 'err' ? 'alert' : 'status' }, icon(d.kind === 'err' ? 'alert' : 'info'), words(d), x()));
   document.documentElement.addEventListener('pointerenter', () => { over = true; });
   document.documentElement.addEventListener('pointerleave', () => { over = false; left = Math.max(left, 2500); });
-  setInterval(() => { if (!over && (left -= 250) <= 0) close(); }, 250);
+  setInterval(() => { if (!over && !busy && (left -= 250) <= 0) close(); }, 250);
 }

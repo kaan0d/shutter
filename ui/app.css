@@ -48,9 +48,9 @@ p{margin:0}
 .fill{flex:1;min-width:0}
 
 /* inputs */
-input[type=text],input[type=search],input[type=number],select,.keybox{height:32px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-1);transition:border-color var(--fast)}
+input[type=text],input[type=password],input[type=search],input[type=number],select,.keybox{height:32px;padding:0 10px;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface-1);transition:border-color var(--fast)}
 input:hover,select:hover,.keybox:hover{border-color:var(--control-border)}
-input[type=text]:focus,input[type=search]:focus,input[type=number]:focus,.keybox:focus{border-color:var(--accent);outline:none}
+input[type=text]:focus,input[type=password]:focus,input[type=search]:focus,input[type=number]:focus,.keybox:focus{border-color:var(--accent);outline:none}
 input,textarea{user-select:text;cursor:text}
 input::placeholder{color:var(--text-muted)}
 input[type=range]{accent-color:var(--accent);cursor:default;width:140px}

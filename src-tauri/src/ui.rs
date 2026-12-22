@@ -118,6 +118,9 @@ pub struct ToastData {
     body: String,
     path: Option<String>,
     video: bool,
+    /// The panel offers a link, or fetches it by itself.
+    link: bool,
+    auto: bool,
     /// Time on screen; the page counts it and stops while the mouse is over it.
     ms: u64,
 }
@@ -150,6 +153,8 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
         title: title.into(),
         body: body.into(),
         video: path.is_some_and(library::is_video),
+        link: !settings(app).upload_url.is_empty(),
+        auto: settings(app).upload_auto && path.is_some_and(|p| !library::is_video(p)),
         path: path.map(|p| p.to_string_lossy().into_owned()),
         ms,
     };
@@ -626,8 +631,16 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
                     Ok(()) => "toast.shot",
                 };
                 toast(app, "ok", &t(title), &file_name(&out), Some(&out));
-            } else if copied.is_err() {
-                fail(app, &t("err.clipboard"));
+            } else {
+                if copied.is_err() {
+                    fail(app, &t("err.clipboard"));
+                }
+                if s.upload_auto
+                    && !s.upload_url.is_empty()
+                    && let Err(e) = crate::upload::link(app, &out)
+                {
+                    fail(app, &e);
+                }
             }
         }
         Err(e) => fail(app, &e),

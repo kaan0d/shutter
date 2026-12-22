@@ -6,6 +6,7 @@ const attempt = async (work, done) => {
     if ((await work()) !== false && done) toast(t(done));
   } catch (e) { toast(e, 'err'); }
 };
+export const canLink = (it) => !!(it.link || app.cfg.settings.upload_url);
 export const canEdit = (it) => !it.video;
 export const isGif = (it) => it.name.toLowerCase().endsWith('.gif');
 export const canTrim = (it) => it.video && !isGif(it);
@@ -15,6 +16,10 @@ export const act = {
   copy: (it) => attempt(() => invoke('copy_path', { path: it.path }), it.video ? 'done.copied_file' : 'done.copied'),
   text: (it) => attempt(() => invoke('copy_text', { path: it.path }), 'done.text'),
   save: (it) => attempt(() => invoke('save_as', { path: it.path }), 'done.saved'),
+  link: (it) => attempt(async () => { if (!it.link) toast(t('share.sending')); await invoke('upload_path', { path: it.path }); }, 'done.link'),
+  async unlink(it) {
+    if (await dialog({ title: t('share.remove'), text: it.link, ok: t('share.remove_go'), danger: true })) await attempt(() => invoke('upload_remove', { path: it.path }), 'done.unlinked');
+  },
   share: (it) => attempt(() => invoke('share_path', { path: it.path })),
   edit: (it) => app.edit(it.path),
   trim: async (it) => { const i = await info(it); i ? trim(it, i.secs) : toast(t('err.trim'), 'err'); },
@@ -45,13 +50,15 @@ export function fileMenu(e, it) {
     canTrim(it) && { icon: 'cut', label: t('act.trim'), run: () => act.trim(it) },
     { icon: 'copy', label: t('act.copy'), key: 'Ctrl+C', run: () => act.copy(it) },
     canEdit(it) && { icon: 'ocr', label: t('act.text'), run: () => act.text(it) },
+    canLink(it) && { icon: 'link', label: t(it.link ? 'act.copy_link' : 'act.link'), run: () => act.link(it) },
+    it.link && { icon: 'unlink', label: t('share.remove_go'), run: () => act.unlink(it) },
     { icon: 'save', label: t('act.save_as'), run: () => act.save(it) },
     { icon: 'share', label: t('act.share'), run: () => act.share(it) },
     null,
     { icon: 'folder', label: t('act.reveal'), run: () => act.reveal(it) },
     { icon: 'rename', label: t('act.rename'), key: 'F2', run: () => act.rename(it) },
     { icon: 'trash', label: t('act.delete'), key: 'Delete', danger: true, run: () => act.remove([it]) },
-  ].filter((i) => i !== false));
+  ].filter((i) => i === null || i));
 }
 
 /* The keys a selected file answers to; true when `e` was one. */

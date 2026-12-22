@@ -120,6 +120,14 @@ pub struct Settings {
     pub show_bar: bool,
     /// "mp4", "webm" or "gif".
     pub video_format: String,
+    /// Server for links, see `upload.rs`; empty is off. The key is not in this file.
+    pub upload_url: String,
+    /// Name of the header that carries the key.
+    pub upload_header: String,
+    /// Where the link is in the answer, like "url" or "files.0.url".
+    pub upload_link: String,
+    /// Send every screenshot by itself.
+    pub upload_auto: bool,
 }
 
 /// Ways to choose what is captured. "scroll" and "text" (copies the text
@@ -184,6 +192,10 @@ impl Default for Settings {
             clicks: false,
             show_bar: false,
             video_format: "mp4".into(),
+            upload_url: String::new(),
+            upload_header: "Authorization".into(),
+            upload_link: "url".into(),
+            upload_auto: false,
         }
     }
 }
@@ -253,6 +265,9 @@ impl Settings {
         }
         for key in self.keys_mut() {
             *key = key.trim().to_string();
+        }
+        for text in [&mut self.upload_url, &mut self.upload_header, &mut self.upload_link] {
+            *text = text.trim().to_string();
         }
         if !["auto", "en", "tr"].contains(&self.lang.as_str()) {
             self.lang = d.lang;

@@ -229,7 +229,9 @@ pub fn fetch(d: &Download, mut progress: impl FnMut(u64)) -> Result<(), String> 
     fs::create_dir_all(&new).map_err(io)?;
     let name = d.to.file_name().expect("a file").to_string_lossy();
     let mut tar = system("tar.exe");
-    tar.arg("-xf").arg(&part).arg("-C").arg(&new).args(["--strip-components=2", &format!("*/bin/{name}")]);
+    // names without a folder: tar cannot open a path with letters from outside the system language
+    tar.current_dir(dir).arg("-xf").arg(part.file_name().expect("a file"));
+    tar.args(["-C", "new", "--strip-components=2", &format!("*/bin/{name}")]);
     let ok = tar.status().is_ok_and(|s| s.success());
     let moved = fs::rename(new.join(&*name), &d.to);
     let _ = fs::remove_dir(&new);
@@ -310,6 +312,7 @@ fn setup_uninstall(settings: bool) -> Result<(), String> {
     let _ = fs::remove_dir_all(data_dir().join("update"));
     if settings {
         let _ = fs::remove_file(data_dir().join("settings.json"));
+        crate::upload::forget();
     }
     let _ = fs::remove_file(start_link());
     let _ = fs::remove_file(desktop_link());
@@ -394,7 +397,7 @@ mod tests {
     #[test]
     fn a_zip_is_checked_and_unpacked() {
         let dir = tempfile::tempdir().unwrap();
-        let (zip, to) = (dir.path().join("a.zip"), dir.path().join("ffmpeg").join("ffmpeg.exe"));
+        let (zip, to) = (dir.path().join("a.zip"), dir.path().join("ffmpeg ğЖ日").join("ffmpeg.exe"));
         fs::create_dir_all(dir.path().join("build/bin")).unwrap();
         fs::write(dir.path().join("build/bin/ffmpeg.exe"), "program").unwrap();
         fs::write(dir.path().join("build/readme.txt"), "text").unwrap();

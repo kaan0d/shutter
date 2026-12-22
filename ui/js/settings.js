@@ -3,7 +3,7 @@ import { app, btn, choice, dialog, h, invoke, keys, logo, number, prefs, save, s
 import { delays, formats, fpsList, heights, qualities } from './dashboard.js';
 import { look } from './app.js';
 
-const TABS = ['general', 'capture', 'recording', 'shortcuts', 'appearance', 'storage', 'about'];
+const TABS = ['general', 'capture', 'recording', 'sharing', 'shortcuts', 'appearance', 'storage', 'about'];
 export const KEYS = ['shot_key', 'full_key', 'window_key', 'scroll_key', 'again_key', 'text_key', 'video_key', 'pause_key'];
 let tab = 'general';
 
@@ -66,6 +66,7 @@ export function settings() {
         pick('max_minutes', t('set.max'), t('set.max_hint'), [...new Set([1, 2, 5, 10, 15, 20, 30, s().max_minutes])].sort((a, b) => a - b).map((n) => [n, t('unit.min', n)]), true)),
       group(t('set.sound'), sw('mic', t('rec.mic'), t('set.mic_hint')), sw('system_audio', t('rec.system'), t('set.system_hint'))),
       group(t('set.extras'), sw('webcam', t('rec.webcam'), t('set.webcam_hint')), sw('clicks', t('rec.clicks'), t('set.clicks_hint')), sw('show_bar', t('set.show_bar'), t('set.show_bar_hint')))],
+    sharing: () => sharing(),
     shortcuts: () => [
       group(null, ...KEYS.map(keyRow)),
       printGroup(),
@@ -91,6 +92,36 @@ export function settings() {
     },
     about: () => [about(), updates(), h('div', { class: 'row' }, btn({ label: t('help.open'), icon: 'help', onclick: () => app.go('help') }))],
   };
+
+  /* The user's own server. The key goes to the credential store and never comes back to the page. */
+  function sharing() {
+    const on = !!s().upload_url, has = app.cfg.upload_key;
+    const line = (key, holder) => {
+      const title = t(`share.${key}`);
+      return set(title, t(`share.${key}_hint`), h('input', { type: 'text', class: 'path', value: s()[`upload_${key}`], placeholder: holder, spellcheck: 'false', 'aria-label': title, onchange: async (e) => { await apply({ [`upload_${key}`]: e.target.value }); show(tab); } }));
+    };
+    const putKey = async (key) => {
+      try { await invoke('upload_key', { key }); app.cfg = await invoke('get_settings'); toast(t(key ? 'share.key_saved' : 'share.key_gone')); } catch (e) { toast(e, 'err'); }
+      show(tab);
+    };
+    const key = h('input', { type: 'password', class: 'path', placeholder: has ? '••••••••••••' : '', autocomplete: 'off', 'aria-label': t('share.key'), onchange: () => key.value.trim() && putKey(key.value) });
+    const result = h('small', { role: 'status' }, t('share.test_hint'));
+    const test = btn({ label: t('share.test'), disabled: !on, onclick: async () => {
+      test.disabled = true;
+      result.className = '';
+      result.textContent = t('share.testing');
+      try { result.textContent = t(await invoke('upload_test') ? 'share.works' : 'share.works_left'); } catch (e) { result.className = 'bad'; result.textContent = String(e); }
+      test.disabled = false;
+    } });
+    return [
+      h('p', { class: 'soft' }, t('share.intro')),
+      group(null, line('url', 'https://ss.example.com'),
+        set(t('share.key'), t(has ? 'share.key_there' : 'share.key_hint'), key, has && btn({ icon: 'x', tip: t('share.key_clear'), kind: 'ghost', onclick: () => putKey('') })),
+        h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, t('share.test_title')), result), test),
+        on && sw('upload_auto', t('share.auto'), t('share.auto_hint'))),
+      group(t('share.other'), line('header', 'Authorization'), line('link', 'url')),
+      h('div', { class: 'row' }, btn({ label: t('share.help'), icon: 'help', onclick: () => invoke('open_server_help').catch((e) => toast(e, 'err')) }))];
+  }
 
   /* What the updater is doing, kept current while the page is open */
   function updates() {

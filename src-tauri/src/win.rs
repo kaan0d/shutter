@@ -6,6 +6,9 @@ use std::path::Path;
 use serde::Serialize;
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Security::Credentials::{
+    CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredFree, CredReadW, CredWriteW,
+};
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, IPersistFile,
 };
@@ -129,6 +132,42 @@ pub fn unregister() {
     // SAFETY: deletes only our own key; a missing one is fine.
     unsafe {
         let _ = RegDeleteTreeW(HKEY_CURRENT_USER, UNINSTALL);
+    }
+}
+
+/// The name of the upload key in the credential store of Windows.
+const SECRET: PCWSTR = w!("Shutter upload key");
+
+/// Stores the upload key, readable only for this user; an empty one is deleted.
+pub fn set_secret(key: &str) -> windows::core::Result<()> {
+    if key.is_empty() {
+        // SAFETY: a plain call; a missing entry is fine.
+        let _ = unsafe { CredDeleteW(SECRET, CRED_TYPE_GENERIC, None) };
+        return Ok(());
+    }
+    let mut bytes = key.as_bytes().to_vec();
+    let cred = CREDENTIALW {
+        Type: CRED_TYPE_GENERIC,
+        TargetName: windows::core::PWSTR(SECRET.0.cast_mut()),
+        CredentialBlobSize: bytes.len() as u32,
+        CredentialBlob: bytes.as_mut_ptr(),
+        Persist: CRED_PERSIST_LOCAL_MACHINE,
+        ..Default::default()
+    };
+    // SAFETY: `cred` points to `bytes` and a constant, both outlive the call, which only reads.
+    unsafe { CredWriteW(&cred, 0) }
+}
+
+pub fn secret() -> Option<String> {
+    let mut cred = std::ptr::null_mut();
+    // SAFETY: on success `cred` points to one entry, which is copied and then freed once.
+    unsafe {
+        CredReadW(SECRET, CRED_TYPE_GENERIC, None, &mut cred).ok()?;
+        let c = &*cred;
+        let bytes = if c.CredentialBlobSize == 0 { &[] } else { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize) };
+        let key = String::from_utf8(bytes.to_vec()).ok();
+        CredFree(cred.cast());
+        key
     }
 }
 

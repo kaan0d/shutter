@@ -11,6 +11,7 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::upload::Links;
 use crate::capture::{self, Settings};
 use crate::i18n::{self, t, tx};
 use crate::ui::{self, settings};
@@ -27,6 +28,8 @@ pub struct Item {
     /// Pixels of a picture; 0 for videos, see `probe`.
     w: u32,
     h: u32,
+    /// Its address on the user's server.
+    link: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -48,6 +51,7 @@ pub fn is_video(p: &Path) -> bool {
 #[tauri::command(async)]
 pub fn library(app: AppHandle) -> Result<Library, String> {
     let s = settings(&app);
+    let links = Links::load();
     let mut items = Vec::new();
     for (dir, exts, video) in
         [(s.video_dir(), &capture::VIDEO_EXTS, true), (s.shot_dir(), &capture::SHOT_EXTS, false)]
@@ -72,6 +76,7 @@ pub fn library(app: AppHandle) -> Result<Library, String> {
                 bytes: m.len(),
                 w,
                 h,
+                link: links.of(&p),
             });
         }
     }
@@ -96,7 +101,7 @@ pub fn probe(app: AppHandle, path: String) -> Result<Option<capture::Info>, Stri
 }
 
 /// Only files inside the capture folders may be used from the pages.
-fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
+pub fn own_file(app: &AppHandle, path: &str) -> Result<PathBuf, String> {
     let s = settings(app);
     let p = std::fs::canonicalize(path).map_err(|_| t("err.gone"))?;
     let inside = |d: PathBuf| std::fs::canonicalize(d).is_ok_and(|d| p != d && p.starts_with(d));
@@ -160,6 +165,7 @@ pub fn rename_path(app: AppHandle, path: String, name: String) -> Result<String,
         return Err(t("err.exists"));
     }
     std::fs::rename(&p, &to).map_err(|e| e.to_string())?;
+    Links::renamed(&p, &to);
     ui::changed(&app);
     Ok(to.to_string_lossy().into_owned())
 }
@@ -376,10 +382,16 @@ pub fn copy_text_data(req: Request<'_>) -> Result<(), String> {
     need_text(&image::load_from_memory(raw_body(&req)?).map_err(|_| t("err.image"))?)
 }
 
-/// The project page, the only address the app ever opens.
+/// The project page.
 #[tauri::command]
 pub fn open_repo() -> Result<(), String> {
     explorer(env!("CARGO_PKG_REPOSITORY"))
+}
+
+/// How to set up a server for links.
+#[tauri::command]
+pub fn open_server_help() -> Result<(), String> {
+    explorer(concat!(env!("CARGO_PKG_REPOSITORY"), "/tree/main/server"))
 }
 
 #[derive(Serialize)]
@@ -392,6 +404,8 @@ pub struct Full {
     lang: &'static str,
     version: &'static str,
     ffmpeg: bool,
+    /// Whether a key for the uploads is stored; the key itself never goes to a page.
+    upload_key: bool,
 }
 
 #[tauri::command]
@@ -404,6 +418,7 @@ pub fn get_settings(app: AppHandle) -> Full {
         lang: i18n::current(),
         version: env!("CARGO_PKG_VERSION"),
         ffmpeg: capture::ffmpeg_exe().is_file(),
+        upload_key: win::secret().is_some(),
     }
 }
 
@@ -419,6 +434,7 @@ pub fn save_settings(app: AppHandle, settings: Settings) -> Result<Vec<String>, 
             return Err(tx("err.bad_folder", d.display()));
         }
     }
+    crate::upload::check(&s)?;
     let old = ui::settings(&app);
     if s.autostart != old.autostart {
         let exe = std::env::current_exe().map_err(|e| tx("err.autostart", e))?;

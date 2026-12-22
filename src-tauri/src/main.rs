@@ -10,6 +10,7 @@ mod scroll;
 mod setup;
 mod ui;
 mod update;
+mod upload;
 mod win;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -202,6 +203,11 @@ fn main() {
             library::copy_text,
             library::copy_text_data,
             library::open_repo,
+            library::open_server_help,
+            upload::upload_path,
+            upload::upload_remove,
+            upload::upload_test,
+            upload::upload_key,
             update::update_state,
             update::update_check,
             update::update_install,

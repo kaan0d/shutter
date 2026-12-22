@@ -1,6 +1,6 @@
 /* Captures and Recordings: search, sort, filter, grid or list, and a details panel. */
 import { app, btn, choice, empty, ext, h, icon, invoke, longDate, loading, number, prefs, select, size, src, t, toast, today, when } from './core.js';
-import { act, canEdit, canTrim, fileKey, fileMenu, info, isGif, pixels, thumb } from './files.js';
+import { act, canEdit, canLink, canTrim, fileKey, fileMenu, info, isGif, pixels, thumb } from './files.js';
 
 const memory = { true: {}, false: {} }; // search, sort and filter survive a visit to another page
 const DAY = 86400000;
@@ -87,7 +87,7 @@ export function library(video) {
   let paneled = '';
   function panel(items) {
     side.hidden = !items.length;
-    const now = items.map((i) => i.path + i.time).join('|');
+    const now = items.map((i) => i.path + i.time + (i.link ?? '')).join('|');
     if (now === paneled) return; // keep a playing video
     paneled = now;
     if (items.length > 1) {
@@ -107,7 +107,7 @@ export function library(video) {
       h('div', { class: 'main-acts' },
         canEdit(it) ? btn({ label: t('act.edit'), icon: 'pen', kind: 'primary', onclick: () => act.edit(it) }) : btn({ label: t('act.play'), icon: 'play', kind: 'primary', onclick: () => act.open(it) }),
         btn({ label: t('act.copy'), icon: 'copy', onclick: () => act.copy(it) })),
-      h('div', { class: 'side-acts' }, canEdit(it) && small('ocr', 'act.text', act.text), canTrim(it) && small('cut', 'act.trim', act.trim), small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
+      h('div', { class: 'side-acts' }, canEdit(it) && small('ocr', 'act.text', act.text), canTrim(it) && small('cut', 'act.trim', act.trim), canLink(it) && small('link', it.link ? 'act.copy_link' : 'act.link', act.link), small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
       facts);
   }
   async function rename(it) {
