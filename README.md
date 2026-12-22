@@ -1,33 +1,39 @@
 # shutter
 
-Personal Windows screen capture tool (screenshot + video) modelled on the Snipping Tool. Tauri 2, Rust, vanilla JS. Windows only; capture engine is ffmpeg `gdigrab`.
+Windows screen capture tool: screenshots, screen recordings and an image editor in one dark window. Tauri 2, Rust, vanilla JS. Windows only; the capture engine is ffmpeg `gdigrab`.
 
 ## Features
 
-- **Capture:** area picker on every monitor, PNG/JPG screenshots, MP4 video (quality, fps, cursor, time limit).
-- **Shell:** tray menu, global shortcuts, single instance, main window hides to tray.
-- **Settings:** folders, name templates, formats, clipboard, notifications (`%LOCALAPPDATA%\shutter\settings.json`).
+- **Screenshots:** region, window, monitor, all screens, or a scrolling page joined into one picture. PNG or JPG, optional delay and clipboard copy.
+- **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings.
+- **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
+- **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details.
+- **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
+- **App:** tray menu, global shortcuts with conflict check, start with Windows, English and Turkish.
 
 ## Setup
 
 ```
 scripts\get-ffmpeg.ps1      # once: pinned ffmpeg to %LOCALAPPDATA%\shutter\ffmpeg
 scripts\dev-restart.ps1     # stop old app, build, start
-cd src-tauri; cargo test    # unit tests + one real ffmpeg capture
+cd src-tauri; cargo test    # unit tests + real captures with ffmpeg
 ```
 
-No tauri CLI or npm needed; `ui/` is embedded by `cargo run`.
+No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LOCALAPPDATA%\shutter\settings.json`.
 
 ## Limits
 
-- A recording is stopped by writing `q` to ffmpeg, so the MP4 gets its index. Output goes to `.part` first.
-- The main window is empty until the new design lands; use the tray menu or the shortcuts.
-- No audio, pause, or single-window capture yet.
+- Recording a window records the area the window had at the start; it does not follow the window.
+- Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
+- WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
+- Scrolling capture needs content that reacts to the mouse wheel and stands still between steps.
+- Recordings cannot be trimmed or edited. There is only a dark theme.
 
 ## Layout
 
 ```
-src-tauri/src/   capture.rs (core), ui.rs (windows, commands), main.rs (tray, shortcuts)
-ui/              main window (empty), picker, bar, frame and toast pages
+src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, win.rs,
+                 library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
+ui/              index.html + js/ (main window), capture* and toast (overlays), lang/ (en, tr)
 scripts/         ffmpeg download, dev restart
 ```
