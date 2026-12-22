@@ -1,11 +1,12 @@
 /* Picker: one of these covers each screen. It offers a region, a window, this screen, all
-   screens or a scrolling page, and tells the app what was chosen. Esc is the app's own shortcut
+   screens, a scrolling page or the text in a region, and tells the app what was chosen. Esc is the app's own shortcut
    while a picker is open. */
 import { btn, choice, h, here, icon, invoke, loadLang, t } from './js/core.js';
 
 const mon = Number(here().label.split('-').pop()) || 0;
 const MIN = 8; // css px: a click is not a box
-const KINDS = ['region', 'window', 'monitor', 'full', 'scroll'];
+const KINDS = ['region', 'window', 'monitor', 'full', 'scroll', 'text'];
+const SHOT_ONLY = ['scroll', 'text'];
 const box = h('div', { id: 'box', hidden: true });
 const dims = h('div', { id: 'dims', hidden: true });
 const lines = [h('i', { class: 'cross v', hidden: true }), h('i', { class: 'cross h', hidden: true })];
@@ -59,11 +60,11 @@ async function open() {
   data = await invoke('picker_data', { monitor: mon });
   if (!data) return;
   await loadLang((await invoke('get_settings')).lang);
-  const offered = KINDS.filter((k) => !data.video || k !== 'scroll');
+  const offered = KINDS.filter((k) => !data.video || !SHOT_ONLY.includes(k));
   hint = h('p', { role: 'status' });
   go = btn({ label: t('pick.record'), kind: 'small primary', onclick: () => sel && pick(sel) });
   kinds.replaceChildren(hint, h('div', null,
-    choice(offered.map((k) => [k, t(`mode.${k}`), k]), data.kind, setKind, { cls: 'modes', item: 'btn small ghost', label: t('home.shot_source') }),
+    choice(offered.map((k) => [k, t(`mode.${k}`), k === 'text' ? 'ocr' : k]), data.kind, setKind, { cls: 'modes', item: 'btn small ghost', label: t('home.shot_source') }),
     go, h('i', { class: 'sep' }), btn({ icon: 'x', tip: t('ui.cancel'), kind: 'small ghost', onclick: () => invoke('capture_abort_select') })));
   kinds.hidden = false;
   setKind(data.kind);
@@ -91,7 +92,7 @@ addEventListener('pointermove', (e) => {
     over = mine ? null : windowAt(e);
     draw(over, over?.title);
   }
-  const cross = kind === 'region' && !sel && !mine;
+  const cross = (kind === 'region' || kind === 'text') && !sel && !mine;
   lines.forEach((l) => { l.hidden = !cross; });
   lines[0].style.left = `${e.clientX}px`;
   lines[1].style.top = `${e.clientY}px`;
@@ -120,7 +121,7 @@ addEventListener('keydown', (e) => {
   if (!data) return;
   if (e.key === 'Enter' && !e.target.closest('button')) return pick(sel ?? whole(), { as: sel ? kind : 'monitor' });
   const k = KINDS[Number(e.key) - 1];
-  if (k && !(data.video && k === 'scroll')) kinds.querySelectorAll('[role=radio]')[Number(e.key) - 1].click();
+  if (k && !(data.video && SHOT_ONLY.includes(k))) kinds.querySelectorAll('[role=radio]')[Number(e.key) - 1].click();
 });
 here().listen('picker', open);
 open();

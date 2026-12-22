@@ -86,6 +86,7 @@ pub struct Settings {
     pub full_key: String,
     pub window_key: String,
     pub scroll_key: String,
+    pub text_key: String,
     pub pause_key: String,
     /// PrintScreen takes a screenshot whatever Ctrl, Alt, Shift or Win keys are held with it.
     pub print_any: bool,
@@ -115,8 +116,9 @@ pub struct Settings {
     pub video_format: String,
 }
 
-/// Ways to choose what is captured. "scroll" is for screenshots only.
-pub const KINDS: [&str; 5] = ["region", "window", "monitor", "full", "scroll"];
+/// Ways to choose what is captured. "scroll" and "text" (copies the text
+/// instead of saving a picture) are for screenshots only.
+pub const KINDS: [&str; 6] = ["region", "window", "monitor", "full", "scroll", "text"];
 pub const VIDEO_EXTS: [&str; 3] = ["mp4", "webm", "gif"];
 pub const SHOT_EXTS: [&str; 3] = ["png", "jpg", "jpeg"];
 
@@ -157,6 +159,7 @@ impl Default for Settings {
             full_key: "Ctrl+Alt+F".into(),
             window_key: "Ctrl+Alt+W".into(),
             scroll_key: String::new(),
+            text_key: "Ctrl+Alt+X".into(),
             pause_key: "Ctrl+Alt+P".into(),
             print_any: false,
             print_skip: Vec::new(),
@@ -256,19 +259,28 @@ impl Settings {
         self
     }
 
-    fn keys_mut(&mut self) -> [&mut String; 6] {
+    fn keys_mut(&mut self) -> [&mut String; 7] {
         [
             &mut self.shot_key,
             &mut self.full_key,
             &mut self.window_key,
             &mut self.scroll_key,
+            &mut self.text_key,
             &mut self.video_key,
             &mut self.pause_key,
         ]
     }
 
-    pub fn keys(&self) -> [&String; 6] {
-        [&self.shot_key, &self.full_key, &self.window_key, &self.scroll_key, &self.video_key, &self.pause_key]
+    pub fn keys(&self) -> [&String; 7] {
+        [
+            &self.shot_key,
+            &self.full_key,
+            &self.window_key,
+            &self.scroll_key,
+            &self.text_key,
+            &self.video_key,
+            &self.pause_key,
+        ]
     }
 
     pub fn max_secs(&self) -> u64 {

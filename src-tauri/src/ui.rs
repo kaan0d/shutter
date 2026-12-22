@@ -303,7 +303,7 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
-        if g.rec.is_some() && mode == Mode::Shot {
+        if g.rec.is_some() && mode == Mode::Shot && kind != "text" {
             drop(g);
             let app = app.clone();
             std::thread::spawn(move || snap(&app).map_err(|e| fail(&app, &e)));
@@ -354,6 +354,7 @@ fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect) {
         std::thread::sleep(Duration::from_secs(wait.into()));
     }
     match mode {
+        Mode::Shot if kind == "text" => take_text(app, rect),
         Mode::Shot => take_shot(app, rect, kind == "scroll"),
         Mode::Video => start_recording(app, rect),
     }
@@ -557,6 +558,19 @@ fn snap(app: &AppHandle) -> Result<(), String> {
     changed(app);
     let _ = app.emit_to(BAR, "snapped", ());
     if s.copy_shot { library::copy_image(&out).map_err(|_| t("err.clipboard")) } else { Ok(()) }
+}
+
+/// Copies the text on screen in `rect`; no file is made.
+fn take_text(app: &AppHandle, rect: Rect) {
+    let res = scroll::grab(rect).ok_or_else(|| t("err.capture")).and_then(|img| library::clip_text(&img.into()));
+    state(app).inner.lock().unwrap().selecting = None;
+    reopen(app);
+    match res {
+        Ok(text) if text.is_empty() => warn(app, &t("toast.no_text"), &t("toast.no_text_hint")),
+        Ok(text) if settings(app).notify => toast(app, "ok", &t("done.text"), &text, None),
+        Ok(_) => close_toasts(app),
+        Err(e) => fail(app, &e),
+    }
 }
 
 fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {

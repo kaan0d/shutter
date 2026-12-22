@@ -22,7 +22,7 @@ const MAX_HEIGHT: u32 = 30_000;
 const SETTLE: Duration = Duration::from_millis(450);
 
 /// The pixels of `r` on the desktop.
-fn grab(r: Rect) -> Option<RgbImage> {
+pub fn grab(r: Rect) -> Option<RgbImage> {
     let (w, h) = (r.w as i32, r.h as i32);
     let mut px = vec![0u8; r.w as usize * r.h as usize * 4];
     // SAFETY: every object is released here; `px` has room for h rows of w 4-byte pixels.

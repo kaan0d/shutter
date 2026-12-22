@@ -326,6 +326,33 @@ pub fn copy_image_data(req: Request<'_>) -> Result<(), String> {
     clip_image(image::load_from_memory(raw_body(&req)?).map_err(|_| t("err.image"))?)
 }
 
+/// Puts the text in `img` on the clipboard and returns it; empty when there is none.
+pub fn clip_text(img: &DynamicImage) -> Result<String, String> {
+    let text = crate::ocr::read(img)?;
+    if !text.is_empty() {
+        arboard::Clipboard::new()
+            .and_then(|mut c| c.set_text(&text))
+            .map_err(|e| format!("{}: {e}", t("err.clipboard")))?;
+    }
+    Ok(text)
+}
+
+fn need_text(img: &DynamicImage) -> Result<(), String> {
+    if clip_text(img)?.is_empty() { Err(t("toast.no_text")) } else { Ok(()) }
+}
+
+/// The text in a saved picture to the clipboard.
+#[tauri::command(async)]
+pub fn copy_text(app: AppHandle, path: String) -> Result<(), String> {
+    need_text(&image::open(own_file(&app, &path)?).map_err(|_| t("err.image"))?)
+}
+
+/// The text in the edited picture (PNG bytes) to the clipboard.
+#[tauri::command(async)]
+pub fn copy_text_data(req: Request<'_>) -> Result<(), String> {
+    need_text(&image::load_from_memory(raw_body(&req)?).map_err(|_| t("err.image"))?)
+}
+
 /// The project page, the only address the app ever opens.
 #[tauri::command]
 pub fn open_repo() -> Result<(), String> {

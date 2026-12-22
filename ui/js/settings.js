@@ -4,7 +4,7 @@ import { delays, formats, fpsList, heights, qualities } from './dashboard.js';
 import { look } from './app.js';
 
 const TABS = ['general', 'capture', 'recording', 'shortcuts', 'appearance', 'storage', 'about'];
-export const KEYS = ['shot_key', 'full_key', 'window_key', 'scroll_key', 'video_key', 'pause_key'];
+export const KEYS = ['shot_key', 'full_key', 'window_key', 'scroll_key', 'text_key', 'video_key', 'pause_key'];
 let tab = 'general';
 
 const set = (title, hint, ...controls) => h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, title), hint && h('small', null, hint)), ...controls);
@@ -49,7 +49,7 @@ export function settings() {
     capture: () => {
       const q = h('output', { class: 'num soft' }, String(s().jpg_quality));
       return [group(null,
-        pick('shot_mode', t('set.mode'), t('set.mode_hint'), modes(['region', 'window', 'monitor', 'full', 'scroll'])),
+        pick('shot_mode', t('set.mode'), t('set.mode_hint'), modes(['region', 'window', 'monitor', 'full', 'scroll', 'text'])),
         pick('delay', t('set.delay'), t('set.delay_hint'), delays(), true),
         set(t('set.format'), t('set.format_hint'), select([['png', 'PNG'], ['jpg', 'JPG']], s().shot_format, async (v) => { await apply({ shot_format: v }); show(tab); }, { 'aria-label': t('set.format') })),
         s().shot_format === 'jpg' && set(t('set.jpg_quality'), null, h('input', { type: 'range', min: 10, max: 100, step: 5, value: s().jpg_quality, 'aria-label': t('set.jpg_quality'), oninput: (e) => { q.textContent = e.target.value; }, onchange: (e) => apply({ jpg_quality: Number(e.target.value) }) }), q),

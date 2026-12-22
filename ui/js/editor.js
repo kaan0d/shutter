@@ -149,7 +149,7 @@ export function editor(path) {
     const saveBtn = btn({ label: t('edit.save'), icon: 'save', kind: 'primary', tip: t('edit.save_tip'), key: 'Ctrl+S', onclick: () => write(false, saveBtn) });
     const toolBtns = Object.fromEntries(TOOLS.filter(Boolean).map(([id, ic, k]) => [id, btn({ icon: ic, tip: t(`tool.${id}`), key: k, kind: 'ghost', onclick: () => setTool(id) })]));
     const bar = h('div', { class: 'ed-bar', role: 'toolbar', 'aria-label': t('edit.tools') }, undo, redo, h('i', { class: 'sep' }), TOOLS.map((x) => (x ? toolBtns[x[0]] : h('i', { class: 'sep' }))), h('span', { class: 'fill' }),
-      btn({ icon: 'copy', tip: t('act.copy'), key: 'Ctrl+C', kind: 'ghost', onclick: copy }), btn({ label: t('edit.copy_file'), kind: 'ghost', tip: t('edit.copy_tip'), key: 'Ctrl+Shift+S', onclick: () => write(true) }), saveBtn);
+      btn({ icon: 'copy', tip: t('act.copy'), key: 'Ctrl+C', kind: 'ghost', onclick: () => copy() }), btn({ icon: 'ocr', tip: t('act.text'), kind: 'ghost', onclick: () => copy('copy_text_data', 'done.text') }), btn({ label: t('edit.copy_file'), kind: 'ghost', tip: t('edit.copy_tip'), key: 'Ctrl+Shift+S', onclick: () => write(true) }), saveBtn);
 
     function setTool(id) {
       endText();
@@ -382,9 +382,9 @@ export function editor(path) {
       return false;
     }
   }
-  async function copy() {
+  async function copy(cmd = 'copy_image_data', done = 'done.copied') {
     page.endText?.();
-    try { await invoke('copy_image_data', await output()); toast(t('done.copied')); } catch (e) { toast(e, 'err'); }
+    try { await invoke(cmd, await output()); toast(t(done)); } catch (e) { toast(e, 'err'); }
   }
   return page;
 }

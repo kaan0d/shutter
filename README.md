@@ -5,6 +5,7 @@ Windows screen capture tool: screenshots, screen recordings and an image editor 
 ## Features
 
 - **Screenshots:** region, window, monitor, all screens, or a scrolling page joined into one picture. PNG or JPG, optional delay and clipboard copy.
+- **Text (OCR):** drag over text on screen, or pick a saved picture, and the text goes to the clipboard. Uses the OCR built into Windows, offline.
 - **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot.
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details.
@@ -27,13 +28,14 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
+- OCR reads the languages that have a text recognition pack in Windows. It can drop symbols such as `=` and mix up similar letters, so check copied code.
 - While the control bar lies over the recorded area it is hidden from screen capture, so remote desktop programs do not show it either. A recording setting keeps it visible, then it is in the video too.
 - Recordings cannot be trimmed or edited. There is only a dark theme.
 
 ## Layout
 
 ```
-src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, win.rs,
+src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, ocr.rs, win.rs,
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
 ui/              index.html + js/ (main window), capture* and toast (overlays), lang/ (en, tr)
 scripts/         ffmpeg download, dev restart

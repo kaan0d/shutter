@@ -2,7 +2,7 @@
 import { app, btn, choice, empty, ext, h, icon, keys, loading, number, save, select, size, t, toggle, when } from './core.js';
 import { act, canEdit, fileKey, fileMenu, pixels, thumb } from './files.js';
 
-const KINDS = [['region', 'region'], ['window', 'window'], ['monitor', 'monitor'], ['full', 'full'], ['scroll', 'scroll']];
+const KINDS = [['region', 'region'], ['window', 'window'], ['monitor', 'monitor'], ['full', 'full'], ['scroll', 'scroll'], ['text', 'ocr']];
 
 export const delays = () => [0, 3, 5, 10].map((n) => [n, n ? t('unit.sec', n) : t('delay.none')]);
 export const fpsList = () => [10, 15, 30, 60].map((n) => [n, `${n} fps`]);
@@ -36,7 +36,7 @@ function actions() {
   const s = app.cfg.settings;
   const start = (video, label, key) => h('button', { type: 'button', class: `start${video ? '' : ' main'}`, onclick: () => app.start(video) }, video ? h('i', { class: 'ring' }) : icon('region'), h('span', null, label), key && keys(key));
   const modes = (video) => choice(
-    KINDS.filter(([k]) => !video || k !== 'scroll').map(([k, ic]) => [k, t(`mode.${k}`), ic]),
+    KINDS.filter(([k]) => !video || !['scroll', 'text'].includes(k)).map(([k, ic]) => [k, t(`mode.${k}`), ic]),
     video ? s.video_mode : s.shot_mode,
     (v) => save({ [video ? 'video_mode' : 'shot_mode']: v }),
     { cls: 'modes', item: 'mode', label: t(video ? 'home.video_source' : 'home.shot_source') },

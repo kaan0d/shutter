@@ -107,7 +107,7 @@ export function library(video) {
       h('div', { class: 'main-acts' },
         canEdit(it) ? btn({ label: t('act.edit'), icon: 'pen', kind: 'primary', onclick: () => act.edit(it) }) : btn({ label: t('act.play'), icon: 'play', kind: 'primary', onclick: () => act.open(it) }),
         btn({ label: t('act.copy'), icon: 'copy', onclick: () => act.copy(it) })),
-      h('div', { class: 'side-acts' }, small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
+      h('div', { class: 'side-acts' }, canEdit(it) && small('ocr', 'act.text', act.text), small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
       facts);
   }
   async function rename(it) {

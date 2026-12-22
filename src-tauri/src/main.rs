@@ -4,6 +4,7 @@ mod audio;
 mod capture;
 mod i18n;
 mod library;
+mod ocr;
 mod scroll;
 mod ui;
 mod win;
@@ -80,6 +81,7 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
             &item("region", "tray.region")?,
             &item("window", "tray.window")?,
             &item("full", "tray.full")?,
+            &item("text", "tray.text")?,
             &item("rec", "tray.record")?,
         ])?;
     }
@@ -133,6 +135,8 @@ fn main() {
                         shot(Some("window"));
                     } else if is(&s.scroll_key) {
                         shot(Some("scroll"));
+                    } else if is(&s.text_key) {
+                        shot(Some("text"));
                     } else if is(&s.video_key) {
                         ui::toggle_video(app);
                     } else if is(&s.pause_key) {
@@ -179,6 +183,8 @@ fn main() {
             library::set_hotkeys,
             library::preview_name,
             library::pick_dir,
+            library::copy_text,
+            library::copy_text_data,
             library::open_repo,
         ])
         .on_window_event(|w, ev| {
@@ -212,6 +218,7 @@ fn main() {
                     "region" => ui::begin(app, Mode::Shot, Opts { kind: Some("region"), ..Opts::default() }),
                     "window" => ui::begin(app, Mode::Shot, Opts { kind: Some("window"), ..Opts::default() }),
                     "full" => ui::begin(app, Mode::Shot, Opts { kind: Some("full"), ..Opts::default() }),
+                    "text" => ui::begin(app, Mode::Shot, Opts { kind: Some("text"), ..Opts::default() }),
                     "rec" => ui::toggle_video(app),
                     "pause" => ui::toggle_pause(app),
                     "shots" | "videos" => {
