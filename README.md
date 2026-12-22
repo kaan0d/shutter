@@ -28,7 +28,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
-- OCR reads the languages that have a text recognition pack in Windows. It can drop symbols such as `=` and mix up similar letters, so check copied code.
+- OCR reads the languages that have a text recognition pack in Windows. On the 60 test pictures (Turkish pack) it gets 1-3% of the letters wrong in normal text, 7% in small text and 26% in code, where it drops symbols such as `=`. Tables are read column by column. Measure with `cargo test measure_ocr -- --ignored --nocapture`.
 - While the control bar lies over the recorded area it is hidden from screen capture, so remote desktop programs do not show it either. A recording setting keeps it visible, then it is in the video too.
 - Recordings cannot be trimmed or edited. There is only a dark theme.
 
@@ -38,5 +38,5 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, ocr.rs, win.rs,
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
 ui/              index.html + js/ (main window), capture* and toast (overlays), lang/ (en, tr)
-scripts/         ffmpeg download, dev restart
+scripts/         ffmpeg download, dev restart, pictures of the OCR test set
 ```

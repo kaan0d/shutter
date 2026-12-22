@@ -91,4 +91,97 @@ mod tests {
         assert_eq!(text.lines().count(), 2, "{text}");
         assert_eq!(read(&DynamicImage::new_luma8(300, 200)).unwrap(), "");
     }
+
+    /// Fewest edits that turn `a` into `b`, as (wanted, read) pairs; `None` is a missing or extra letter.
+    fn edits(a: &[char], b: &[char]) -> Vec<(Option<char>, Option<char>)> {
+        let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
+        for i in 0..=a.len() {
+            for j in 0..=b.len() {
+                d[i][j] = match (i, j) {
+                    (0, _) => j,
+                    (_, 0) => i,
+                    _ => (d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1])).min(d[i - 1][j] + 1).min(d[i][j - 1] + 1),
+                };
+            }
+        }
+        let (mut i, mut j, mut out) = (a.len(), b.len(), Vec::new());
+        while i > 0 || j > 0 {
+            if i > 0 && j > 0 && d[i][j] == d[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]) {
+                (i, j) = (i - 1, j - 1);
+                if a[i] != b[j] {
+                    out.push((Some(a[i]), Some(b[j])));
+                }
+            } else if i > 0 && d[i][j] == d[i - 1][j] + 1 {
+                i -= 1;
+                out.push((Some(a[i]), None));
+            } else {
+                j -= 1;
+                out.push((None, Some(b[j])));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn edits_are_counted() {
+        let e = |a: &str, b: &str| edits(&a.chars().collect::<Vec<_>>(), &b.chars().collect::<Vec<_>>());
+        assert_eq!(e("a = b", "a = b"), []);
+        assert_eq!(e("In a=1", "ln a1"), [(Some('='), None), (Some('I'), Some('l'))]);
+        assert_eq!(e("", "x"), [(None, Some('x'))]);
+    }
+
+    /// Measures the engine on `testdata/ocr` (drawn by `scripts/ocr-set.mjs`):
+    /// `cargo test measure_ocr -- --ignored --nocapture`. Spacing and line breaks do not count.
+    /// "words" ignores the order, so columns that are read one after the other only cost letters.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn measure_ocr() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            id: String,
+            text: String,
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/ocr");
+        let cases: Vec<Case> = serde_json::from_slice(&std::fs::read(dir.join("cases.json")).unwrap()).unwrap();
+        let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+        // per group: letters, wrong letters, words, words found, pictures, perfect pictures
+        let mut groups: Vec<(String, [usize; 6])> = Vec::new();
+        let mut mixed = std::collections::HashMap::new();
+        let start = std::time::Instant::now();
+        for c in &cases {
+            let got = plain(&read(&image::open(dir.join(format!("{}.png", c.id))).unwrap()).unwrap());
+            let want = plain(&c.text);
+            let e = edits(&want.chars().collect::<Vec<_>>(), &got.chars().collect::<Vec<_>>());
+            let mut left: Vec<&str> = got.split(' ').collect();
+            let found = want.split(' ').filter(|w| left.iter().position(|g| g == w).map(|i| left.swap_remove(i)).is_some());
+            let row = [want.chars().count(), e.len(), want.split(' ').count(), found.count(), 1, usize::from(e.is_empty())];
+            if !e.is_empty() {
+                println!("{}\n  want {want}\n  read {got}", c.id);
+            }
+            for pair in e {
+                *mixed.entry(pair).or_insert(0) += 1;
+            }
+            for name in [c.id.split('-').next().unwrap(), "all"] {
+                let at = groups.iter().position(|g| g.0 == name).unwrap_or_else(|| {
+                    groups.push((name.into(), [0; 6]));
+                    groups.len() - 1
+                });
+                groups[at].1.iter_mut().zip(row).for_each(|(a, b)| *a += b);
+            }
+        }
+        let time = start.elapsed().as_millis() / cases.len() as u128;
+        println!("\nlanguage {}, {time} ms per picture", engine().unwrap().RecognizerLanguage().unwrap().LanguageTag().unwrap());
+        println!("group     letters wrong   words found   perfect");
+        groups.sort_by_key(|g| g.0 == "all");
+        for (name, [n, bad, words, found, all, good]) in groups {
+            let part = |a: usize, b: usize| 100.0 * a as f64 / b as f64;
+            println!("{name:<9} {:>12.1}% {:>12.1}% {good:>5}/{all}", part(bad, n), part(found, words));
+        }
+        let mut mixed: Vec<_> = mixed.into_iter().collect();
+        mixed.sort_by_key(|&(pair, n)| (std::cmp::Reverse(n), pair));
+        let show = |c: Option<char>| c.map_or("nothing".into(), |c| format!("{c:?}"));
+        for ((want, got), n) in mixed.into_iter().take(20) {
+            println!("{n:>3} x {} read as {}", show(want), show(got));
+        }
+    }
 }
