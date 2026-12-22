@@ -36,7 +36,7 @@ const CLICK: &str = "capture-click";
 const CAM_SIZE: (f64, f64) = (240.0, 180.0);
 const CLICK_SIZE: f64 = 64.0;
 /// Control bar size in CSS pixels.
-const BAR_SIZE: (f64, f64) = (480.0, 48.0);
+const BAR_SIZE: (f64, f64) = (560.0, 48.0);
 /// Below this much free space a running recording is stopped (bytes).
 const STOP_FREE: u64 = 200 << 20;
 /// Time the compositor needs to drop the picker before a screenshot is taken.
@@ -92,6 +92,7 @@ pub struct Status {
     bytes: u64,
     paused: bool,
     mic: bool,
+    muted: bool,
     system: bool,
     webcam: bool,
 }
@@ -302,6 +303,12 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
+        if g.rec.is_some() && mode == Mode::Shot {
+            drop(g);
+            let app = app.clone();
+            std::thread::spawn(move || snap(&app).map_err(|e| fail(&app, &e)));
+            return;
+        }
         if g.selecting.is_some() || g.rec.is_some() {
             drop(g);
             return notify(app, capture::APP_NAME, &t("toast.busy"));
@@ -535,10 +542,26 @@ pub fn changed(app: &AppHandle) {
     let _ = app.emit_to(MAIN, "changed", ());
 }
 
+fn shot_path(s: &Settings) -> PathBuf {
+    let (dir, ext) = (s.shot_dir(), s.shot_ext());
+    dir.join(format!("{}.{ext}", capture::unique_stem(&dir, &s.shot_name, ext)))
+}
+
+/// A screenshot of the area being recorded. The bar tells about it: a panel could get into the
+/// video.
+fn snap(app: &AppHandle) -> Result<(), String> {
+    let Some(rect) = state(app).inner.lock().unwrap().rec.as_ref().map(|a| a.rec.rect()) else { return Ok(()) };
+    let s = settings(app);
+    let out = shot_path(&s);
+    capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)?;
+    changed(app);
+    let _ = app.emit_to(BAR, "snapped", ());
+    if s.copy_shot { library::copy_image(&out).map_err(|_| t("err.clipboard")) } else { Ok(()) }
+}
+
 fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
     let s = settings(app);
-    let (dir, ext) = (s.shot_dir(), s.shot_ext());
-    let out = dir.join(format!("{}.{ext}", capture::unique_stem(&dir, &s.shot_name, ext)));
+    let out = shot_path(&s);
     let res = if scrolling {
         toast(app, "info", &t("toast.scrolling"), &t("toast.scrolling_hint"), None);
         let page = scroll::run(rect).ok_or_else(|| t("err.capture"));
@@ -825,6 +848,19 @@ pub fn capture_pause(app: AppHandle) {
     toggle_pause(&app);
 }
 
+/// Silences the microphone of the running recording, or turns it on again.
+#[tauri::command(async)]
+pub fn capture_mute(app: AppHandle) {
+    if let Some(a) = state(&app).inner.lock().unwrap().rec.as_ref() {
+        a.rec.toggle_mute();
+    }
+}
+
+#[tauri::command(async)]
+pub fn capture_snap(app: AppHandle) -> Result<(), String> {
+    snap(&app)
+}
+
 /// The main window's capture buttons.
 #[tauri::command]
 pub fn new_capture(app: AppHandle, video: bool, kind: String) {
@@ -857,6 +893,7 @@ pub fn capture_status(app: AppHandle) -> Option<Status> {
         bytes: a.rec.size(),
         paused: a.rec.paused(),
         mic: a.settings.mic,
+        muted: a.rec.muted(),
         system: a.settings.system_audio,
         webcam: a.settings.webcam,
     })

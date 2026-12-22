@@ -25,10 +25,12 @@ html,body{background:transparent}
 .dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--recording);animation:pulse 1.4s ease-in-out infinite}
 .paused .dot{border-radius:1px;background:var(--warning);animation:none}
 @keyframes pulse{50%{opacity:.35}}
-.rec .state{font-weight:600;white-space:nowrap}
+.rec .state{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rec>:not(.state,.src){flex-shrink:0}
 .rec{cursor:move}
 .rec .dim{color:var(--text-secondary);font-variant-numeric:tabular-nums;white-space:nowrap}
 .rec .dim[hidden]{display:none}
+.rec .btn.danger{color:var(--error)}
 .rec .time{font-variant-numeric:tabular-nums}
 .rec .src{flex:1;display:flex;gap:6px;color:var(--text-secondary)}
 .rec .src .icon{width:14px;height:14px}

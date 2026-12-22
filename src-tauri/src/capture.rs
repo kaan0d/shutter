@@ -8,6 +8,7 @@ use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -613,9 +614,16 @@ struct Segment {
 }
 
 impl Segment {
-    fn start(ffmpeg: &Path, r: Rect, s: &Settings, secs: u64, part: PathBuf) -> Result<Self, String> {
+    fn start(
+        ffmpeg: &Path,
+        r: Rect,
+        s: &Settings,
+        secs: u64,
+        muted: &Arc<AtomicBool>,
+        part: PathBuf,
+    ) -> Result<Self, String> {
         let audio = if s.mic || s.system_audio {
-            Some(audio::start(s.mic, s.system_audio, &with_suffix(&part, ".pcm")).map_err(t)?)
+            Some(audio::start(s.mic, s.system_audio, muted.clone(), &with_suffix(&part, ".pcm")).map_err(t)?)
         } else {
             None
         };
@@ -720,6 +728,8 @@ pub struct Recording {
     ffmpeg: PathBuf,
     rect: Rect,
     settings: Settings,
+    /// The microphone is silenced; holds across a pause.
+    muted: Arc<AtomicBool>,
     dest: PathBuf,
     /// What went wrong without losing the recording.
     note: Option<String>,
@@ -750,6 +760,7 @@ pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Re
         settings: s.clone(),
         dest: dir.join(format!("{stem}.mp4")),
         note: None,
+        muted: Arc::default(),
     };
     rec.resume()?;
     Ok(rec)
@@ -762,6 +773,18 @@ impl Recording {
 
     pub fn paused(&self) -> bool {
         self.seg.is_none()
+    }
+
+    pub fn muted(&self) -> bool {
+        self.muted.load(Ordering::Relaxed)
+    }
+
+    pub fn toggle_mute(&self) {
+        self.muted.fetch_xor(true, Ordering::Relaxed);
+    }
+
+    pub fn rect(&self) -> Rect {
+        self.rect
     }
 
     /// Bytes written so far.
@@ -795,7 +818,7 @@ impl Recording {
             let left = self.settings.max_secs().saturating_sub(self.before.as_secs()).max(1);
             let suffix = if self.parts.is_empty() { String::new() } else { (self.parts.len() + 1).to_string() };
             let part = self.part(&suffix);
-            self.seg = Some(Segment::start(&self.ffmpeg, self.rect, &self.settings, left, part)?);
+            self.seg = Some(Segment::start(&self.ffmpeg, self.rect, &self.settings, left, &self.muted, part)?);
         }
         Ok(())
     }

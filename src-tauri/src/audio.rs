@@ -37,6 +37,7 @@ pub struct Audio {
 }
 
 struct Source {
+    mic: bool,
     client: IAudioClient,
     capture: IAudioCaptureClient,
     queue: VecDeque<i16>,
@@ -64,7 +65,7 @@ impl Source {
             }
             client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 5_000_000, 0, &fmt, None)?;
             let capture = client.GetService()?;
-            Ok(Source { client, capture, queue: VecDeque::new() })
+            Ok(Source { mic: !speakers, client, capture, queue: VecDeque::new() })
         }
     }
 
@@ -114,8 +115,8 @@ fn mix(queues: &mut [&mut VecDeque<i16>], n: usize) -> Vec<u8> {
     out
 }
 
-/// Opens the devices and starts writing `file`. The error is the text key of what failed.
-pub fn start(mic: bool, speakers: bool, file: &Path) -> Result<Audio, &'static str> {
+/// Opens the devices and starts writing `file`; `muted` silences the microphone. The error is the text key of what failed.
+pub fn start(mic: bool, speakers: bool, muted: Arc<AtomicBool>, file: &Path) -> Result<Audio, &'static str> {
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::channel();
     let (path, halt) = (file.to_path_buf(), stop.clone());
@@ -141,13 +142,13 @@ pub fn start(mic: bool, speakers: bool, file: &Path) -> Result<Audio, &'static s
             let _ = tx.send(Err("err.audio"));
         })?;
         let _ = tx.send(Ok(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64()));
-        run(BufWriter::new(out), sources, &halt)
+        run(BufWriter::new(out), sources, &muted, &halt)
     });
     let started = rx.recv().unwrap_or(Err("err.audio"))?;
     Ok(Audio { file: file.into(), started, stop, thread: Some(thread) })
 }
 
-fn run(mut out: impl Write, mut sources: Vec<Source>, stop: &AtomicBool) -> std::io::Result<()> {
+fn run(mut out: impl Write, mut sources: Vec<Source>, muted: &AtomicBool, stop: &AtomicBool) -> std::io::Result<()> {
     let t0 = Instant::now();
     let mut written = 0u64; // frames
     while !stop.load(Ordering::Relaxed) {
@@ -157,6 +158,9 @@ fn run(mut out: impl Write, mut sources: Vec<Source>, stop: &AtomicBool) -> std:
             let _ = s.read(); // an unplugged device goes silent, the recording goes on
             if idle {
                 place(&mut s.queue, (frames(t0.elapsed()) - written) as usize * 2);
+            }
+            if s.mic && muted.load(Ordering::Relaxed) {
+                s.queue.make_contiguous().fill(0); // the sound still waiting goes too
             }
         }
         let due = frames(t0.elapsed().saturating_sub(LAG));
@@ -211,5 +215,18 @@ mod tests {
         let mut quiet = VecDeque::new();
         place(&mut quiet, 6);
         assert!(quiet.is_empty());
+    }
+
+    /// The real microphone (skipped without one); nothing that is said gets stored.
+    #[test]
+    fn a_muted_microphone_writes_only_silence() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("a.pcm");
+        let Ok(mut a) = start(true, false, Arc::new(AtomicBool::new(true)), &f) else { return };
+        std::thread::sleep(Duration::from_millis(500));
+        a.finish().unwrap();
+        let raw = std::fs::read(&f).unwrap();
+        assert!(raw.len() > RATE as usize && raw.iter().all(|&b| b == 0), "{} bytes", raw.len());
+        eprintln!("microphone opened, {} silent bytes", raw.len());
     }
 }

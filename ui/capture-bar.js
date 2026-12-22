@@ -15,7 +15,23 @@ const pause = btn({ icon: 'pause', kind: 'small ghost', tip: t('rec.pause'), onc
   await invoke('capture_pause').catch(() => {});
   setTimeout(sync, 300);
 } });
-const bar = h('div', { class: 'card rec', role: 'region', 'aria-label': t('rec.on') }, h('i', { class: 'dot' }), state, h('span', null, time, limit), bytes, src, pause,
+const name = (b, ic, text) => { b.replaceChildren(icon(ic)); b.setAttribute('aria-label', text); b.title = text; };
+const snap = btn({ icon: 'camera', kind: 'small ghost', tip: t('rec.shot'), onclick: async () => {
+  snap.disabled = true;
+  await invoke('capture_snap').catch((e) => say(String(e)));
+  snap.disabled = false;
+} });
+snap.title = t('rec.shot');
+const mic = btn({ icon: 'mic', kind: 'small ghost', tip: t('rec.mute'), onclick: async () => { await invoke('capture_mute').catch(() => {}); sync(); } });
+/* a message in place of the state, for two seconds */
+let told = 0;
+function say(text) {
+  clearTimeout(told);
+  state.textContent = state.title = text;
+  told = setTimeout(() => { told = 0; state.title = ''; show(); }, 2000);
+}
+here().listen('snapped', () => say(t('rec.shot_done')));
+const bar = h('div', { class: 'card rec', role: 'region', 'aria-label': t('rec.on') }, h('i', { class: 'dot' }), state, h('span', null, time, limit), bytes, src, snap, mic, pause,
   btn({ label: t('rec.stop'), icon: 'stop', kind: 'small primary', onclick: () => invoke('capture_stop') }),
   btn({ icon: 'trash', kind: 'small ghost', tip: t('rec.discard'), onclick: discard }));
 document.body.append(bar);
@@ -35,17 +51,19 @@ function show() {
   limit.textContent = ` / ${duration(st.limit)}`;
   bytes.textContent = size(st.bytes);
   bytes.hidden = !!armed; // the question needs the room
-  if (!armed) state.textContent = t(st.paused ? 'rec.paused' : 'rec.on');
+  if (!armed && !told) state.textContent = t(st.paused ? 'rec.paused' : 'rec.on');
   bar.classList.toggle('paused', st.paused);
-  pause.replaceChildren(icon(st.paused ? 'play' : 'pause'));
-  pause.setAttribute('aria-label', t(st.paused ? 'rec.resume' : 'rec.pause'));
-  pause.title = t(st.paused ? 'rec.resume' : 'rec.pause');
+  name(pause, st.paused ? 'play' : 'pause', t(st.paused ? 'rec.resume' : 'rec.pause'));
+  const off = !st.mic || st.muted;
+  name(mic, off ? 'micoff' : 'mic', t(!st.mic ? 'rec.no_mic' : off ? 'rec.unmute' : 'rec.mute'));
+  mic.disabled = !st.mic;
+  mic.classList.toggle('danger', st.mic && st.muted);
   pause.disabled = false;
 }
 async function sync() {
   const s = await invoke('capture_status').catch(() => null);
   if (!s) return; // the bar closes when the recording ends
-  if (!st) src.append(...[['mic', 'mic', 'rec.mic'], ['system', 'speaker', 'rec.system'], ['webcam', 'webcam', 'rec.webcam']].filter(([k]) => s[k]).map(([, ic, key]) => h('span', { title: t(key), role: 'img', 'aria-label': t(key) }, icon(ic))));
+  if (!st) src.append(...[['system', 'speaker', 'rec.system'], ['webcam', 'webcam', 'rec.webcam']].filter(([k]) => s[k]).map(([, ic, key]) => h('span', { title: t(key), role: 'img', 'aria-label': t(key) }, icon(ic))));
   st = s;
   at = performance.now();
   show();

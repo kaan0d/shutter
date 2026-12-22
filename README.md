@@ -5,7 +5,7 @@ Windows screen capture tool: screenshots, screen recordings and an image editor 
 ## Features
 
 - **Screenshots:** region, window, monitor, all screens, or a scrolling page joined into one picture. PNG or JPG, optional delay and clipboard copy.
-- **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings.
+- **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot.
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details.
 - **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
@@ -26,7 +26,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 - Recording a window records the area the window had at the start; it does not follow the window.
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
-- Scrolling capture needs content that reacts to the mouse wheel and stands still between steps.
+- Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
 - While the control bar lies over the recorded area it is hidden from screen capture, so remote desktop programs do not show it either. A recording setting keeps it visible, then it is in the video too.
 - Recordings cannot be trimmed or edited. There is only a dark theme.
 

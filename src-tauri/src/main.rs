@@ -140,6 +140,8 @@ fn main() {
             ui::capture_pick,
             ui::capture_stop,
             ui::capture_pause,
+            ui::capture_mute,
+            ui::capture_snap,
             ui::capture_cancel,
             ui::capture_status,
             ui::cam_state,
