@@ -1,7 +1,5 @@
 //! Reads text with the PP-OCRv6 models, run by the ONNX runtime that is part of Windows
-//! (Windows ML). The models are two files that `scripts/get-ocr.ps1` puts in the data folder.
-
-use std::path::PathBuf;
+//! (Windows ML). The setup or `scripts/get-ocr.ps1` fetches the two model files.
 
 use image::{RgbImage, imageops};
 use windows::AI::MachineLearning::{
@@ -11,7 +9,7 @@ use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAc
 use windows::core::{HSTRING, Interface, Result};
 use windows_collections::IIterable;
 
-use crate::capture::data_dir;
+use crate::capture::part;
 use crate::ocr::Piece;
 
 /// Above this many pixels the picture is not enlarged: the time grows with it.
@@ -72,15 +70,11 @@ pub struct Engine {
     letters: Vec<String>,
 }
 
-fn dir() -> PathBuf {
-    data_dir().join("ocr")
-}
-
 impl Engine {
     /// None when the models are not installed or do not load.
     pub fn load() -> Option<Self> {
-        let file = |n: &str| std::fs::read(dir().join(n)).ok();
-        let (find, read) = (file("det.onnx")?, file("rec.onnx")?);
+        let file = |n: &str| std::fs::read(part(n)).ok();
+        let (find, read) = (file(r"ocr\det.onnx")?, file(r"ocr\rec.onnx")?);
         let load = || {
             let read = Net::load(read)?;
             let all = read.session.Model()?.Metadata()?.Lookup(&HSTRING::from("character"))?.to_string();

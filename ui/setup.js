@@ -3,7 +3,7 @@ import { btn, h, here, icon, invoke, keys, loadLang, logo, number, size, t, togg
 
 const info = await invoke('setup_info');
 await loadLang(info.lang);
-const want = { models: info.models > 0, desktop: info.desktop, autostart: info.autostart };
+const want = { models: true, desktop: info.desktop, autostart: info.autostart };
 let settings = false;
 
 const mark = logo();

@@ -14,7 +14,7 @@ Windows screen capture tool: screenshots, screen recordings and an image editor 
 
 ## Setup
 
-Run `shutter-setup.exe` (2.1 MB, no administrator rights). It copies the app to `%LOCALAPPDATA%\Programs\Shutter` and downloads ffmpeg (160 MB) and, if wanted, the text recognition models (30 MB). Running a newer one updates; Windows settings > Apps removes it. The file is not signed, so SmartScreen may warn.
+Run `shutter-setup.exe` (2.1 MB, no administrator rights). It installs into `%LOCALAPPDATA%\Programs\Shutter`: the app, ffmpeg (160 MB download) and, if wanted, the text recognition models (30 MB download). Running a newer one updates; Windows settings > Apps removes it. The file is not signed, so SmartScreen may warn.
 
 From source:
 

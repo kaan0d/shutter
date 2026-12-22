@@ -17,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use crate::audio::{self, Audio};
 use crate::i18n::{t, tx};
 
+/// Where ffmpeg is in the program folder.
+pub const FFMPEG: &str = r"ffmpeg\ffmpeg.exe";
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const APP_NAME: &str = "shutter";
 /// Smallest captured side in physical pixels.
@@ -313,7 +315,7 @@ pub fn default_video_dir() -> PathBuf {
     known_dir(Known::Videos).join(APP_NAME)
 }
 
-/// `%LOCALAPPDATA%\capture`: settings, ffmpeg, webview profile.
+/// `%LOCALAPPDATA%\shutter`: settings and webview profile, from source also ffmpeg and the models.
 pub fn data_dir() -> PathBuf {
     std::env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
@@ -321,8 +323,15 @@ pub fn data_dir() -> PathBuf {
         .join(APP_NAME)
 }
 
+/// A file that comes with the app: in the program folder, or in the data folder when the app runs
+/// from source (the scripts put it there).
+pub fn part(name: &str) -> PathBuf {
+    let installed = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join(name)));
+    installed.filter(|p| p.is_file()).unwrap_or_else(|| data_dir().join(name))
+}
+
 pub fn ffmpeg_exe() -> PathBuf {
-    data_dir().join("ffmpeg").join("ffmpeg.exe")
+    part(FFMPEG)
 }
 
 pub enum Known {

@@ -57,10 +57,6 @@ fn desktop_link() -> PathBuf {
     known_dir(Known::Desktop).join("Shutter.lnk")
 }
 
-fn model(name: &str) -> PathBuf {
-    data_dir().join("ocr").join(format!("{name}.onnx"))
-}
-
 /// The text between the quotes after `before`.
 fn quoted(script: &'static str, before: &str) -> &'static str {
     script.split_once(before).and_then(|(_, s)| s.strip_prefix('\'')?.split('\'').next()).expect("script")
@@ -73,24 +69,29 @@ struct Download {
     sha: &'static str,
     bytes: u64,
     to: PathBuf,
+    /// The same file from the developer scripts, copied when it is there.
+    have: PathBuf,
 }
 
-/// What is not there yet.
+/// What is not in the program folder yet.
 fn downloads(models: bool) -> Vec<Download> {
     let mut all = vec![Download {
         step: "setup.get_ffmpeg",
         url: quoted(FFMPEG, "$url = ").into(),
         sha: quoted(FFMPEG, "$sha = "),
         bytes: FFMPEG_BYTES,
-        to: capture::ffmpeg_exe(),
+        to: home().join(capture::FFMPEG),
+        have: data_dir().join(capture::FFMPEG),
     }];
     for (name, bytes) in MODEL_BYTES.into_iter().filter(|_| models) {
+        let file = format!(r"ocr\{name}.onnx");
         all.push(Download {
             step: "setup.get_models",
             url: format!("{}/{name}/PP-OCRv6_{name}_small.onnx", quoted(MODELS, "$from = ")),
             sha: quoted(MODELS, &format!("    {name} = ")),
             bytes,
-            to: model(name),
+            to: home().join(&file),
+            have: data_dir().join(&file),
         });
     }
     all.retain(|d| !d.to.is_file());
@@ -117,7 +118,7 @@ struct Info {
 #[tauri::command]
 fn setup_info() -> Info {
     let s = Settings::load();
-    let bytes = |models| downloads(models).iter().map(|d| d.bytes).sum::<u64>();
+    let bytes = |models| downloads(models).iter().filter(|d| !d.have.is_file()).map(|d| d.bytes).sum::<u64>();
     Info {
         lang: i18n::current(),
         version: env!("CARGO_PKG_VERSION"),
@@ -137,6 +138,13 @@ struct Progress {
     step: &'static str,
     done: u64,
     total: u64,
+}
+
+/// The size of the installed files, for the list of programs.
+fn size_kb() -> u32 {
+    let mut files = vec![exe(), home().join(capture::FFMPEG)];
+    files.extend(MODEL_BYTES.map(|(n, _)| home().join(format!(r"ocr\{n}.onnx"))));
+    (files.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum::<u64>() / 1024) as u32
 }
 
 fn system(name: &str) -> Command {
@@ -221,7 +229,7 @@ fn fetch(d: &Download, mut progress: impl FnMut(u64)) -> Result<(), String> {
 #[tauri::command(async)]
 fn setup_install(app: AppHandle, models: bool, desktop: bool, autostart: bool) -> Result<(), String> {
     let say = |step, done, total| drop(app.emit("progress", Progress { step, done, total }));
-    let todo = downloads(models);
+    let (copies, todo): (Vec<_>, Vec<_>) = downloads(models).into_iter().partition(|d| d.have.is_file());
     let total = todo.iter().map(|d| d.bytes).sum();
     say("setup.copy", 0, total);
 
@@ -241,7 +249,8 @@ fn setup_install(app: AppHandle, models: bool, desktop: bool, autostart: bool) -
     } else {
         let _ = fs::remove_file(desktop_link());
     }
-    win::register(&home(), &exe(), me.len() as u32 / 1024).map_err(shell)?;
+    // before the downloads, so that a setup that stops there can be removed
+    win::register(&home(), &exe(), size_kb()).map_err(shell)?;
     win::set_autostart(autostart, &exe())?;
     let mut s = Settings::load();
     if s.autostart != autostart {
@@ -249,12 +258,16 @@ fn setup_install(app: AppHandle, models: bool, desktop: bool, autostart: bool) -
         s.save()?;
     }
 
+    for d in copies {
+        fs::create_dir_all(d.to.parent().expect("a file in a folder")).map_err(io)?;
+        fs::copy(&d.have, &d.to).map_err(io)?;
+    }
     let mut before = 0;
     for d in todo {
         fetch(&d, |n| say(d.step, before + n.min(d.bytes), total))?;
         before += d.bytes;
     }
-    Ok(())
+    win::register(&home(), &exe(), size_kb()).map_err(shell)
 }
 
 #[tauri::command]
@@ -272,7 +285,7 @@ fn setup_uninstall(settings: bool) -> Result<(), String> {
         _ => Ok(()),
     };
     for part in ["ffmpeg", "ocr"] {
-        patiently(|| gone(fs::remove_dir_all(data_dir().join(part)))).map_err(|e| tx("err.folder", e))?;
+        patiently(|| gone(fs::remove_dir_all(home().join(part)))).map_err(|e| tx("err.folder", e))?;
     }
     if settings {
         let _ = fs::remove_file(data_dir().join("settings.json"));
@@ -355,7 +368,7 @@ mod tests {
         assert!(system("tar.exe").current_dir(dir.path()).args(["-a", "-cf", "a.zip", "build"]).status().unwrap().success());
         let sha: &'static str = sha256(&zip).unwrap().leak();
         let url = format!("file:///{}", zip.display().to_string().replace('\\', "/"));
-        let mut d = Download { step: "", url, sha: "0", bytes: 7, to: to.clone() };
+        let mut d = Download { step: "", url, sha: "0", bytes: 7, to: to.clone(), have: PathBuf::new() };
         assert!(fetch(&d, |_| ()).is_err());
         assert!(!to.exists());
         d.sha = sha;
