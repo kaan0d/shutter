@@ -103,7 +103,7 @@ impl Engine {
             // shorter strips are read faster but less well
             let mut strip = RgbImage::from_pixel(width.max(320), LINE, image::Rgb([128; 3]));
             imageops::replace(&mut strip, &line, 0, 0);
-            let text = self.letters(&self.read.run(&strip)?);
+            let text = zeros(self.letters(&self.read.run(&strip)?));
             if !text.trim().is_empty() {
                 let (left, top) = (x as f32, y as f32);
                 out.push(Piece { text: text.trim().into(), left, top, right: left + w as f32, bottom: top + h as f32 });
@@ -184,9 +184,21 @@ fn boxes(map: &[f32], width: usize) -> Vec<[u32; 4]> {
     out
 }
 
+/// The zero with a dot or a line in it, as in code fonts, looks like a theta.
+fn zeros(text: String) -> String {
+    let greek = |c: char| c != 'θ' && ('\u{370}'..='\u{3ff}').contains(&c);
+    if text.contains(greek) { text } else { text.replace('θ', "0") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_theta_is_a_zero_outside_of_greek() {
+        assert_eq!(zeros("count = θ".into()), "count = 0");
+        assert_eq!(zeros("θάλασσα".into()), "θάλασσα");
+    }
 
     #[test]
     fn text_columns_are_read_one_after_the_other() {

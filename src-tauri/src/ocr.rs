@@ -96,8 +96,88 @@ impl Piece {
 /// More words than this side by side are text in columns, not the cells of a table.
 const CELL_WORDS: usize = 5;
 
+fn median(mut v: Vec<f32>) -> Option<f32> {
+    v.sort_by(f32::total_cmp);
+    v.get(v.len() / 2).copied()
+}
+
+/// The width of a letter when all have the same, as in code; None for other fonts. There the
+/// width of a line follows from its number of letters alone.
+fn letter(pieces: &[Piece]) -> Option<f32> {
+    let lines: Vec<(f32, f32)> = pieces.iter().map(|p| (p.text.chars().count() as f32, p.right - p.left)).collect();
+    let pairs = lines.iter().enumerate().flat_map(|(i, a)| lines[..i].iter().map(move |b| (a, b)));
+    let one = median(pairs.filter(|(a, b)| (a.0 - b.0).abs() >= 4.0).map(|(a, b)| (a.1 - b.1) / (a.0 - b.0)).collect())?;
+    let edge = median(lines.iter().map(|l| l.1 - l.0 * one).collect())?;
+    let fits = lines.iter().filter(|l| (l.1 - l.0 * one - edge).abs() < one * 0.7).count();
+    (one > 0.0 && lines.len() > 2 && fits * 4 >= lines.len() * 3).then_some(one)
+}
+
+/// A wider gap than this part of the height parts two cells; the boxes reach over the letters, so
+/// a space is narrower.
+const CELL_GAP: f32 = 0.45;
+
+/// The cells of a row, left to right: pieces with no more than a space between them are one cell.
+struct Cell {
+    text: String,
+    left: f32,
+    right: f32,
+}
+
+fn cells(row: &[&Piece]) -> Vec<Cell> {
+    let mut all: Vec<Cell> = Vec::new();
+    let mut height = 0.0;
+    for p in row {
+        match all.last_mut() {
+            Some(c) if p.left - c.right <= p.height().max(height) * CELL_GAP => {
+                c.text = format!("{} {}", c.text, p.text);
+                c.right = c.right.max(p.right);
+            }
+            _ => all.push(Cell { text: p.text.clone(), left: p.left, right: p.right }),
+        }
+        height = p.height();
+    }
+    all
+}
+
+/// The columns of a table, taken from its fullest rows; None when those do not line up.
+fn table(rows: &[Vec<Cell>]) -> Option<Vec<(f32, f32)>> {
+    let most = rows.iter().map(Vec::len).max().filter(|n| *n > 2)?;
+    let mut columns = vec![(f32::MAX, f32::MIN); most];
+    for row in rows.iter().filter(|r| r.len() == most) {
+        for (c, cell) in columns.iter_mut().zip(row) {
+            *c = (c.0.min(cell.left), c.1.max(cell.right));
+        }
+    }
+    columns.windows(2).all(|w| w[0].1 < w[1].0).then_some(columns)
+}
+
+/// The cells with a tab between them, and one more for each empty cell of `columns`. A row that
+/// does not fit the columns has none.
+fn tabbed(row: &[Cell], columns: Option<&[(f32, f32)]>) -> String {
+    let texts: Vec<&str> = row.iter().map(|c| c.text.as_str()).collect();
+    let place = |c: &Cell| {
+        let mut on = columns?.iter().enumerate().filter(|(_, k)| c.left < k.1 && c.right > k.0).map(|(i, _)| i);
+        on.next().filter(|_| on.next().is_none())
+    };
+    let places: Option<Vec<usize>> = row.iter().map(place).collect();
+    match places.filter(|p| p.len() > 1 && p.is_sorted_by(|a, b| a < b)) {
+        Some(p) => {
+            let mut line = String::new();
+            let mut at = 0;
+            for (text, i) in texts.iter().zip(p) {
+                line.push_str(&"\t".repeat(i - at));
+                line.push_str(text);
+                at = i;
+            }
+            line
+        }
+        None => texts.join("\t"),
+    }
+}
+
 /// The engine reads a table column by column. This puts the cells of a row on one line, with a
 /// tab between them, so a table can be pasted into a spreadsheet. Text in columns stays as read.
+/// Code keeps the spaces at the start of its lines.
 fn in_rows(pieces: Vec<Piece>) -> Vec<String> {
     let mut rows: Vec<Vec<&Piece>> = Vec::new();
     let mut sorted: Vec<&Piece> = pieces.iter().collect();
@@ -113,17 +193,13 @@ fn in_rows(pieces: Vec<Piece>) -> Vec<String> {
     if shared.iter().sum::<usize>() > CELL_WORDS * shared.len() {
         return pieces.into_iter().map(|p| p.text).collect();
     }
-    rows.iter_mut()
-        .map(|row| {
-            row.sort_by(|a, b| a.left.total_cmp(&b.left));
-            let mut line = row[0].text.clone();
-            for w in row.windows(2) {
-                line.push(if w[1].left - w[0].right > w[0].height().max(w[1].height()) { '\t' } else { ' ' });
-                line.push_str(&w[1].text);
-            }
-            line
-        })
-        .collect()
+    rows.iter_mut().for_each(|row| row.sort_by(|a, b| a.left.total_cmp(&b.left)));
+    let rows: Vec<Vec<Cell>> = rows.iter().map(|r| cells(r)).collect();
+    let columns = table(&rows);
+    let one = letter(&pieces).filter(|_| columns.is_none());
+    let edge = rows.iter().map(|r| r[0].left).fold(f32::MAX, f32::min);
+    let indent = |row: &[Cell]| one.map_or(0, |one| ((row[0].left - edge) / one).round() as usize);
+    rows.iter().map(|r| " ".repeat(indent(r)) + &tabbed(r, columns.as_deref())).collect()
 }
 
 /// Cuts a long page into parts of at most `max` rows, at an empty row when there is one near.
@@ -181,6 +257,32 @@ mod tests {
         let right: &[&str] = &["while the other column starts", "and has its own second line"];
         assert_eq!(in_rows(columns(&[(0.0, left), (400.0, right)])), [left, right].concat());
         assert!(in_rows(Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn empty_cells_keep_their_place() {
+        let t = columns(&[(0.0, &["Name", "a.pdf", "b.jpg", "c.txt"]), (100.0, &["Size", "", "8 KB", "9 KB"]), (200.0, &["Note", "new", "", "old"])]);
+        let t = t.into_iter().filter(|p| !p.text.is_empty()).collect();
+        assert_eq!(in_rows(t), ["Name\tSize\tNote", "a.pdf\t\tnew", "b.jpg\t8 KB", "c.txt\t9 KB\told"]);
+    }
+
+    #[test]
+    fn code_keeps_its_indentation_and_other_text_has_none() {
+        let line = |i: usize, spaces: f32, text: &str, width: f32| Piece {
+            text: text.into(),
+            left: 9.0 + spaces * 7.0,
+            top: i as f32 * 20.0,
+            right: 13.0 + spaces * 7.0 + width,
+            bottom: i as f32 * 20.0 + 14.0,
+        };
+        let code = [(0.0, "fn main() {"), (4.0, "let x = 1;"), (4.0, "if x > 0 {"), (8.0, "println!(\"{x}\");"), (4.0, "}"), (0.0, "}")];
+        let mono = code.iter().enumerate().map(|(i, (s, t))| line(i, *s, t, t.len() as f32 * 7.0)).collect();
+        let want: Vec<String> = code.iter().map(|(s, t)| " ".repeat(*s as usize) + t).collect();
+        assert_eq!(in_rows(mono), want);
+        // the same places in a font with wide and narrow letters
+        let wide = [90.0, 41.0, 66.0, 71.0, 12.0, 3.0];
+        let other = code.iter().zip(wide).enumerate().map(|(i, ((s, t), w))| line(i, *s, t, w)).collect();
+        assert_eq!(in_rows(other), code.map(|c| c.1));
     }
 
     /// Both engines, as far as they are installed.
