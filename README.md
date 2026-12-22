@@ -1,6 +1,17 @@
-# shutter
+# Shutter
 
-Windows screen capture tool: screenshots, screen recordings and an image editor in one dark window. Tauri 2, Rust, vanilla JS. Windows only; the capture engine is ffmpeg `gdigrab`.
+[![CI](https://github.com/kaan0d/shutter/actions/workflows/ci.yml/badge.svg)](https://github.com/kaan0d/shutter/actions/workflows/ci.yml)
+
+Screenshots, screen recordings, offline text recognition and an image editor for Windows, in a 2.2 MB setup file. Tauri 2, Rust and vanilla JS; the capture engine is ffmpeg `gdigrab`.
+
+![Marking up a screenshot in the editor](docs/editor.gif)
+
+<details>
+<summary>The dashboard</summary>
+
+![Dashboard with capture modes and recent captures](docs/home.png)
+
+</details>
 
 ## Features
 
@@ -24,10 +35,20 @@ scripts\get-ocr.ps1         # once: text recognition models (31 MB) to %LOCALAPP
 scripts\build-setup.ps1     # release build packed into setup\target\release\shutter-setup.exe
 scripts\dev-restart.ps1     # stop old app, build, start
 cd src-tauri; cargo test    # unit tests + real captures with ffmpeg
-cargo test measure_ocr -- --ignored --nocapture   # OCR error rate
 ```
 
-No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LOCALAPPDATA%\shutter\settings.json`.
+No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LOCALAPPDATA%\shutter\settings.json`. To release, raise the version in `src-tauri/Cargo.toml` and push a tag like `v0.3.0`; a workflow tests, builds and publishes it.
+
+## Verification
+
+| Check | Result |
+| --- | --- |
+| Letters read wrong, 60 drawn test pictures | 0.7% with PP-OCRv6, 8.6% with the OCR of Windows |
+| Pictures read without any mistake | 52 of 60 with PP-OCRv6 |
+| Time to read a small area | about 0.4 s |
+| Setup file | 2.2 MB, CI fails above 5 MB |
+
+CI runs the tests with real ffmpeg captures, then installs the setup on a clean Windows machine, starts the app and quits it. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
 
 ## Limits
 
@@ -35,7 +56,7 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
-- OCR gets 0.7% of the letters wrong on the 60 drawn test pictures; without the models the OCR of Windows takes over, with 8.6%. It takes about 0.4 s for a small area and several seconds for a screen full of text. Slanted text is not supported. Indentation is kept for code fonts only.
+- Text recognition does not read slanted text and keeps indentation for code fonts only. A screen full of text takes several seconds.
 - Table rows are copied with tabs between the cells, also for empty ones. Two columns of text next to a table or a menu can be joined line by line.
 - While the control bar lies over the recorded area it is hidden from screen capture, so remote desktop programs do not show it either. A recording setting keeps it visible, then it is in the video too.
 - Recordings can be trimmed, not edited further; GIFs cannot be trimmed. There is only a dark theme.
@@ -48,5 +69,9 @@ src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, oc
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
 setup/           packs the release build into the setup file
 ui/              index.html + js/ (main window), capture* and toast (overlays), setup.*, lang/ (en, tr)
-scripts/         ffmpeg and model download, dev restart, pictures of the OCR test set
+scripts/         ffmpeg and model download, setup build, dev restart, pictures of the OCR test set
 ```
+
+## License
+
+MIT, see [LICENSE](LICENSE). Icons are based on Lucide; ffmpeg and the PP-OCRv6 models keep their own licenses, see [NOTICE](NOTICE).
