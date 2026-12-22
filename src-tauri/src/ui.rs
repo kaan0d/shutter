@@ -62,13 +62,18 @@ struct Inner {
     /// What the open picker offers; the pages ask for it when they are shown.
     kind: String,
     windows: Vec<win::Window>,
+    /// The area of the last screenshot, for `AGAIN`.
+    last: Option<Rect>,
 }
+
+/// Takes the area of the last screenshot once more; without one the picker opens.
+pub const AGAIN: &str = "again";
 
 /// How a capture was asked for; the shortcuts and the tray use the default.
 #[derive(Default, Clone, Copy)]
 pub struct Opts {
     pub reopen: bool,
-    /// One of `capture::KINDS`; None is the one from the settings.
+    /// One of `capture::KINDS` or `AGAIN`; None is the one from the settings.
     pub kind: Option<&'static str>,
 }
 
@@ -299,7 +304,8 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
         return fail(app, &t("err.no_ffmpeg"));
     }
     let s = settings(app);
-    let kind = opts.kind.map_or(if mode == Mode::Shot { s.shot_mode } else { s.video_mode }, String::from);
+    let mut kind = opts.kind.map_or(if mode == Mode::Shot { s.shot_mode } else { s.video_mode }, String::from);
+    let mut same = None;
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
@@ -312,6 +318,10 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
         if g.selecting.is_some() || g.rec.is_some() {
             drop(g);
             return notify(app, capture::APP_NAME, &t("toast.busy"));
+        }
+        if kind == AGAIN {
+            same = g.last;
+            kind = "region".into();
         }
         g.selecting = Some(mode);
         g.reopen = opts.reopen;
@@ -326,6 +336,10 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     // windows are built off the event loop thread (building from it can deadlock)
     std::thread::spawn(move || {
         close_toasts(&app);
+        // a screen may be gone since then
+        if let Some(r) = same.and_then(|r| capture::cut_rect(r, desktop(&app)?)) {
+            return go(&app, mode, &kind, r);
+        }
         let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
         if kind == "full" || (kind == "monitor" && one_screen) {
             match desktop(&app).and_then(|d| fit(mode)(d, d)) {
@@ -352,6 +366,9 @@ fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
 
 /// The choice is made and nothing of ours is on screen any more: wait, then capture `rect`.
 fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect) {
+    if mode == Mode::Shot && ["region", "window", "monitor"].contains(&kind) {
+        state(app).inner.lock().unwrap().last = Some(rect);
+    }
     std::thread::sleep(PICKER_GONE);
     let wait = settings(app).delay;
     if wait > 0 {

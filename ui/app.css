@@ -218,3 +218,13 @@ dialog .row{justify-content:flex-end;margin-top:var(--s5)}
   .items .file{grid-template-columns:64px minmax(0,1fr) 40px 84px 64px 104px;gap:var(--s2)}
   .items .file.vid{grid-template-columns:64px minmax(0,1fr) 40px 84px 48px 64px 104px}}
 .nohints .hint{display:none}
+.trim{width:min(720px,calc(100vw - 48px))}
+.trim video{display:block;width:100%;height:min(380px,calc(100vh - 260px));margin-top:var(--s3);border-radius:var(--r-md);background:#000}
+/* two range inputs on one line; only their handles take the mouse */
+.ends{position:relative;height:24px;margin-top:var(--s4)}
+.ends::before,.ends i{content:"";position:absolute;top:10px;left:0;right:0;height:4px;border-radius:2px;background:var(--surface-3)}
+.ends i{background:var(--accent)}
+.ends input{appearance:none;position:absolute;inset:0;width:100%;height:24px;margin:0;background:none;pointer-events:none}
+.ends input::-webkit-slider-thumb{appearance:none;width:12px;height:24px;border:2px solid var(--surface-2);border-radius:5px;background:var(--accent);pointer-events:auto;cursor:ew-resize}
+.ends input:focus-visible{outline:none}
+.ends input:focus-visible::-webkit-slider-thumb{outline:2px solid var(--accent);outline-offset:1px}

@@ -393,5 +393,16 @@
   "update.gone": "İndirilen güncelleme bulunamadı. Yeniden denetle.",
   "update.done": "Shutter güncellendi",
   "update.failed": "Güncelleme kurulamadı. Eski sürüm çalışmaya devam ediyor.",
-  "tray.update": "Yeniden başlat ve {x} sürümüne geç"
+  "tray.update": "Yeniden başlat ve {x} sürümüne geç",
+  "key.again_key": "Son alanı yeniden yakala",
+  "key.again_key_hint": "Seçim yapmadan son görüntünün alındığı yer.",
+  "tray.again": "Son alanı yeniden yakala",
+  "act.trim": "Kırp",
+  "trim.start": "Başlangıç",
+  "trim.end": "Bitiş",
+  "trim.save": "Kırpılmış kopyayı kaydet",
+  "trim.saving": "Kaydediliyor",
+  "trim.suffix": "kırpıldı",
+  "done.trimmed": "Kırpılmış kopya kaydedildi",
+  "err.trim": "Videonun bu bölümü kaydedilemiyor."
 }

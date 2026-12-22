@@ -1,5 +1,5 @@
 /* What can be done with a capture, the same everywhere; and how one is drawn. */
-import { app, dialog, duration, h, icon, invoke, menu, src, t, toast } from './core.js';
+import { app, btn, dialog, duration, h, icon, invoke, menu, number, src, t, toast } from './core.js';
 
 const attempt = async (work, done) => {
   try {
@@ -7,6 +7,8 @@ const attempt = async (work, done) => {
   } catch (e) { toast(e, 'err'); }
 };
 export const canEdit = (it) => !it.video;
+export const isGif = (it) => it.name.toLowerCase().endsWith('.gif');
+export const canTrim = (it) => it.video && !isGif(it);
 export const act = {
   open: (it) => attempt(() => invoke('open_path', { path: it.path })),
   reveal: (it) => attempt(() => invoke('reveal', { path: it.path })),
@@ -15,6 +17,7 @@ export const act = {
   save: (it) => attempt(() => invoke('save_as', { path: it.path }), 'done.saved'),
   share: (it) => attempt(() => invoke('share_path', { path: it.path })),
   edit: (it) => app.edit(it.path),
+  trim: async (it) => { const i = await info(it); i ? trim(it, i.secs) : toast(t('err.trim'), 'err'); },
   async rename(it) {
     const dot = it.name.lastIndexOf('.');
     const name = await dialog({ title: t('act.rename'), input: it.name.slice(0, dot), ok: t('act.rename') });
@@ -39,6 +42,7 @@ export function fileMenu(e, it) {
   menu(x, y, [
     { icon: it.video ? 'play' : 'image', label: t(it.video ? 'act.play' : 'act.open'), key: 'Enter', run: () => act.open(it) },
     canEdit(it) && { icon: 'pen', label: t('act.edit'), key: 'Ctrl+E', run: () => act.edit(it) },
+    canTrim(it) && { icon: 'cut', label: t('act.trim'), run: () => act.trim(it) },
     { icon: 'copy', label: t('act.copy'), key: 'Ctrl+C', run: () => act.copy(it) },
     canEdit(it) && { icon: 'ocr', label: t('act.text'), run: () => act.text(it) },
     { icon: 'save', label: t('act.save_as'), run: () => act.save(it) },
@@ -69,7 +73,6 @@ const seen = new IntersectionObserver((all) => {
     e.target.load();
   }
 }, { rootMargin: '300px' });
-export const isGif = (it) => it.name.toLowerCase().endsWith('.gif');
 export function thumb(it, onInfo) {
   const el = h('div', { class: 'thumb' }, icon(it.video ? 'video' : 'image'));
   el.load = () => {
@@ -92,3 +95,54 @@ export function thumb(it, onInfo) {
 }
 export const info = (it) => invoke('probe', { path: it.path }).catch(() => null);
 export const pixels = (w, hgt) => (w ? `${w} × ${hgt}` : '');
+
+/* Start and end of a video; the part between them becomes a new file. */
+function trim(it, secs) {
+  const at = [0, secs];
+  const exact = (s) => `${duration(s)}.${Math.floor((s % 1) * 10)}`;
+  const video = h('video', { src: src(it), preload: 'auto', onclick: () => play() });
+  const part = h('i'), time = h('span', { class: 'num soft fill', 'aria-live': 'polite' });
+  const range = (n, key) => h('input', { type: 'range', min: 0, max: secs, step: 0.1, value: at[n], 'aria-label': t(key), oninput: (e) => {
+    const v = n && e.target.value >= secs - 0.1 ? secs : Number(e.target.value);
+    at[n] = n ? Math.max(v, at[0] + 0.1) : Math.max(0, Math.min(v, at[1] - 0.1));
+    e.target.value = at[n];
+    video.pause();
+    video.currentTime = at[n];
+    draw();
+  } });
+  const ends = [range(0, 'trim.start'), range(1, 'trim.end')];
+  const go = btn({ icon: 'play', tip: t('act.play'), onclick: () => play() });
+  const save = h('button', { class: 'btn primary', type: 'submit' }, t('trim.save'));
+  const draw = () => {
+    part.style.left = `${(at[0] / secs) * 100}%`;
+    part.style.right = `${100 - (at[1] / secs) * 100}%`;
+    time.textContent = `${exact(at[0])} – ${exact(at[1])}  ·  ${t('unit.sec', number(at[1] - at[0]))}`;
+    ends.forEach((e, n) => e.setAttribute('aria-valuetext', exact(at[n])));
+  };
+  function play() {
+    if (!video.paused) return video.pause();
+    if (video.currentTime < at[0] || video.currentTime >= at[1] - 0.05) video.currentTime = at[0];
+    video.play();
+  }
+  // timeupdate comes only four times a second
+  const watch = () => { if (video.currentTime >= at[1]) video.pause(); if (!video.paused) requestAnimationFrame(watch); };
+  for (const ev of ['play', 'pause']) video.addEventListener(ev, () => { go.replaceChildren(icon(video.paused ? 'play' : 'pause')); watch(); });
+  let busy = false;
+  const el = h('dialog', { class: 'trim', 'aria-label': t('act.trim'), oncancel: (e) => { if (busy) e.preventDefault(); }, onclose: () => el.remove(), onkeydown: (e) => e.stopPropagation() },
+    h('form', { method: 'dialog', onsubmit: async (e) => {
+      e.preventDefault();
+      busy = true;
+      video.pause();
+      el.querySelectorAll('button,input').forEach((b) => { b.disabled = true; });
+      save.replaceChildren(icon('spin'), t('trim.saving'));
+      await attempt(() => invoke('trim_video', { path: it.path, start: at[0], end: at[1] }), 'done.trimmed');
+      el.close();
+    } },
+      h('h2', null, t('act.trim')), video,
+      h('div', { class: 'ends' }, part, ends),
+      h('div', { class: 'row' }, go, time, btn({ label: t('ui.cancel'), kind: 'ghost', onclick: () => el.close() }), save)));
+  draw();
+  document.body.append(el);
+  el.showModal();
+  ends[0].focus();
+}

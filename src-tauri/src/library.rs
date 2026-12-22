@@ -60,7 +60,7 @@ pub fn library(app: AppHandle) -> Result<Library, String> {
         for e in rd.flatten() {
             let p = e.path();
             let Ok(m) = e.metadata() else { continue };
-            if !m.is_file() || !has_ext(&p, exts) {
+            if !m.is_file() || !has_ext(&p, exts) || e.file_name().to_string_lossy().starts_with(PART) {
                 continue;
             }
             let (w, h) = if video { (0, 0) } else { image::image_dimensions(&p).unwrap_or_default() };
@@ -289,6 +289,29 @@ fn raw_body<'a>(req: &'a Request<'_>) -> Result<&'a [u8], String> {
     }
 }
 
+/// Saves the part of a video between two times next to it. Returns the new file.
+#[tauri::command(async)]
+pub fn trim_video(app: AppHandle, path: String, start: f64, end: f64) -> Result<String, String> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let p = own_file(&app, &path)?;
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    if !["mp4", "webm"].contains(&ext.as_str()) {
+        return Err(t("err.trim"));
+    }
+    let dir = p.parent().unwrap_or(Path::new("."));
+    let part = dir.join(format!("{PART}trim.{ext}"));
+    capture::trim(&capture::ffmpeg_exe(), &p, start, end, &part)?;
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy().replace('{', "(");
+    let out = dir.join(format!("{}.{ext}", capture::unique_stem(dir, &format!("{stem}-{}", t("trim.suffix")), &ext)));
+    std::fs::rename(&part, &out).map_err(|e| tx("err.save", e))?;
+    ui::changed(&app);
+    Ok(out.to_string_lossy().into_owned())
+}
+
+/// Files that are still being written; the library leaves them out.
+const PART: &str = ".shutter-";
+
 /// The edited picture (PNG bytes). Header `x-path` is the edited file as an ASCII JSON string,
 /// `x-copy: 1` writes a new file next to it. Returns the path written.
 #[tauri::command(async)]
@@ -309,7 +332,7 @@ pub fn save_image(app: AppHandle, req: Request<'_>) -> Result<String, String> {
         p.clone()
     };
     // a failed write must not cost the old file
-    let part = dir.join(format!(".shutter-edit.{ext}"));
+    let part = dir.join(format!("{PART}edit.{ext}"));
     let quality = (ext != "png").then(|| settings(&app).jpg_quality);
     let res = write_image(&img, quality, &part).and_then(|()| std::fs::rename(&part, &out).map_err(|e| tx("err.save", e)));
     if res.is_err() {

@@ -86,6 +86,7 @@ const ICONS = {
   chevron: '<path d="m9 18 6-6-6-6"/>',
   cursor: '<path d="m4 4 7.100 17 2.500-7.400L21 11.100z"/>',
   crop: '<path d="M6 2v14a2 2 0 0 0 2 2h14M18 22V8a2 2 0 0 0-2-2H2"/>',
+  cut: '<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.100 15.900M14.500 14.500 20 20M8.100 8.100 12 12"/>',
   resize: '<path d="M21 3 3 21M21 3h-6M21 3v6M3 21h6M3 21v-6"/>',
   arrow: '<path d="M5 19 19 5M9 5h10v10"/>',
   line: '<path d="M5 19 19 5"/>',

@@ -393,5 +393,16 @@
   "update.gone": "The downloaded update is gone. Check again.",
   "update.done": "Shutter is updated",
   "update.failed": "The update could not be installed. The old version keeps working.",
-  "tray.update": "Restart and update to {x}"
+  "tray.update": "Restart and update to {x}",
+  "key.again_key": "Capture the last area again",
+  "key.again_key_hint": "The same place as the last screenshot, without choosing.",
+  "tray.again": "Capture last area again",
+  "act.trim": "Trim",
+  "trim.start": "Start",
+  "trim.end": "End",
+  "trim.save": "Save trimmed copy",
+  "trim.saving": "Saving",
+  "trim.suffix": "trimmed",
+  "done.trimmed": "Trimmed copy saved",
+  "err.trim": "This part of the video cannot be saved."
 }

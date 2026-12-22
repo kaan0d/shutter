@@ -4,7 +4,7 @@ import { delays, formats, fpsList, heights, qualities } from './dashboard.js';
 import { look } from './app.js';
 
 const TABS = ['general', 'capture', 'recording', 'shortcuts', 'appearance', 'storage', 'about'];
-export const KEYS = ['shot_key', 'full_key', 'window_key', 'scroll_key', 'text_key', 'video_key', 'pause_key'];
+export const KEYS = ['shot_key', 'full_key', 'window_key', 'scroll_key', 'again_key', 'text_key', 'video_key', 'pause_key'];
 let tab = 'general';
 
 const set = (title, hint, ...controls) => h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, title), hint && h('small', null, hint)), ...controls);

@@ -89,6 +89,8 @@ pub struct Settings {
     pub window_key: String,
     pub scroll_key: String,
     pub text_key: String,
+    /// The area of the last screenshot once more.
+    pub again_key: String,
     pub pause_key: String,
     /// PrintScreen takes a screenshot whatever Ctrl, Alt, Shift or Win keys are held with it.
     pub print_any: bool,
@@ -164,6 +166,7 @@ impl Default for Settings {
             window_key: "Ctrl+Alt+W".into(),
             scroll_key: String::new(),
             text_key: "Ctrl+Alt+X".into(),
+            again_key: "Ctrl+Alt+D".into(),
             pause_key: "Ctrl+Alt+P".into(),
             print_any: false,
             print_skip: Vec::new(),
@@ -187,11 +190,17 @@ impl Default for Settings {
 
 impl Settings {
     pub fn load() -> Self {
-        std::fs::read_to_string(data_dir().join("settings.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<Settings>(&s).ok())
-            .unwrap_or_default()
-            .normalized()
+        let text = std::fs::read_to_string(data_dir().join("settings.json")).unwrap_or_default();
+        serde_json::from_str::<Settings>(&text).unwrap_or_default().normalized().without_twin()
+    }
+
+    /// The default of a shortcut that is newer than the settings file may be in use already.
+    fn without_twin(mut self) -> Self {
+        let uses = self.keys().iter().filter(|k| k.eq_ignore_ascii_case(&self.again_key)).count();
+        if uses > 1 {
+            self.again_key.clear();
+        }
+        self
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -264,25 +273,27 @@ impl Settings {
         self
     }
 
-    fn keys_mut(&mut self) -> [&mut String; 7] {
+    fn keys_mut(&mut self) -> [&mut String; 8] {
         [
             &mut self.shot_key,
             &mut self.full_key,
             &mut self.window_key,
             &mut self.scroll_key,
             &mut self.text_key,
+            &mut self.again_key,
             &mut self.video_key,
             &mut self.pause_key,
         ]
     }
 
-    pub fn keys(&self) -> [&String; 7] {
+    pub fn keys(&self) -> [&String; 8] {
         [
             &self.shot_key,
             &self.full_key,
             &self.window_key,
             &self.scroll_key,
             &self.text_key,
+            &self.again_key,
             &self.video_key,
             &self.pause_key,
         ]
@@ -953,13 +964,38 @@ impl Recording {
     }
 }
 
+/// Writes the part of `from` between two times (seconds) to `out`, which has the same format.
+/// The pictures are encoded again: a plain copy could only start at a key picture.
+pub fn trim(ffmpeg: &Path, from: &Path, start: f64, end: f64, out: &Path) -> Result<(), String> {
+    let i = probe(ffmpeg, from).ok_or_else(|| t("err.trim"))?;
+    let end = end.min(i.secs);
+    if !(start >= 0.0 && end - start >= 0.1) {
+        return Err(t("err.trim"));
+    }
+    let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-ss"].map(OsString::from).into();
+    a.extend([format!("{start:.3}").into(), "-i".into(), from.into(), "-t".into(), format!("{:.3}", end - start).into()]);
+    if out.extension().is_some_and(|e| e.eq_ignore_ascii_case("webm")) {
+        a.extend(WEBM.map(OsString::from));
+    } else {
+        let rate = bitrate_bps(i.w, i.h, i.fps.clamp(1.0, 60.0) as u8, "high") / 1000;
+        a.extend(["-c:v", "libopenh264", "-b:v", &format!("{rate}k"), "-pix_fmt", "yuv420p"].map(OsString::from));
+        a.extend(["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4"].map(OsString::from));
+    }
+    a.push(out.into());
+    run_ffmpeg(ffmpeg, a, out)
+}
+
+const WEBM: [&str; 16] = [
+    "-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-c:a", "libopus", "-f", "webm",
+];
+
 fn convert_args(from: &Path, fmt: &str, out: &Path) -> Vec<OsString> {
     let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-i"].map(OsString::from).into();
     a.push(from.into());
     let rest: &[&str] = if fmt == "gif" {
         &["-vf", "fps=12,scale='min(iw,960)':-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", "-f", "gif"]
     } else {
-        &["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-deadline", "realtime", "-cpu-used", "6", "-row-mt", "1", "-c:a", "libopus", "-f", "webm"]
+        &WEBM
     };
     a.extend(rest.iter().map(OsString::from));
     a.push(out.into());
@@ -1017,6 +1053,37 @@ mod tests {
     use super::*;
 
     const R: fn(i32, i32, u32, u32) -> Rect = |x, y, w, h| Rect { x, y, w, h };
+
+    #[test]
+    fn a_new_default_shortcut_gives_way() {
+        let s = Settings { full_key: "ctrl+alt+d".into(), ..Settings::default() };
+        assert_eq!(s.without_twin().again_key, "");
+        assert_eq!(Settings::default().without_twin().again_key, "Ctrl+Alt+D");
+    }
+
+    #[test]
+    fn a_video_is_trimmed_with_its_sound() {
+        let ffmpeg = ffmpeg_exe();
+        if !ffmpeg.is_file() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("a.mp4");
+        let src = ["-f", "lavfi", "-i", "testsrc=s=320x240:r=30:d=4", "-f", "lavfi", "-i", "sine=d=4", "-c:v", "libopenh264", "-c:a", "aac"];
+        assert!(ffmpeg_cmd(&ffmpeg).args(src).arg(&from).output().unwrap().status.success());
+        for name in ["b.mp4", "b.webm"] {
+            let out = dir.path().join(name);
+            trim(&ffmpeg, &from, 1.05, 2.55, &out).unwrap();
+            let i = probe(&ffmpeg, &out).unwrap();
+            assert!((i.secs - 1.5).abs() < 0.1 && (i.w, i.h) == (320, 240), "{name} {i:?}");
+            let o = ffmpeg_cmd(&ffmpeg).arg("-i").arg(&out).output().unwrap();
+            assert!(String::from_utf8_lossy(&o.stderr).contains(" Audio: "), "{name}");
+        }
+        for (a, b) in [(2.0, 1.0), (-1.0, 1.0), (9.0, 10.0), (f64::NAN, 1.0)] {
+            assert!(trim(&ffmpeg, &from, a, b, &dir.path().join("c.mp4")).is_err());
+        }
+        assert!(!dir.path().join("c.mp4").exists());
+    }
 
     #[test]
     fn dpi_conversion_matrix() {
