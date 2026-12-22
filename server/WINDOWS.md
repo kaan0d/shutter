@@ -1,6 +1,6 @@
 # Shutter server on Windows
 
-For people without a Linux server: `shutter-server.exe` keeps the files on your own computer. Links only open while the computer is on and the program runs, so for links that must always work the [Linux setup](README.md) is better.
+For people without a Linux server: `shutter-server.exe` keeps the files on your own computer. Links only open while the computer is on and the program runs, so for links that must always work the [Linux setup](LINUX.md) is better.
 
 ## Start it
 
