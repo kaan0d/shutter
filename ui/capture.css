@@ -1,40 +1,19 @@
-/* Screen recording windows: area picker, control bar, red frame. Self-contained. */
-:root{color-scheme:dark;--accent:oklch(.78 .135 172);--on:oklch(.2 .03 180);--rec:oklch(.64 .21 27);--red:var(--rec);
-  --m:"Cascadia Mono","Consolas",monospace;font-family:"Bahnschrift","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
-html,body{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none}
-html:lang(ja),html:lang(zh-CN),html:lang(ko){font-family:"Segoe UI","Yu Gothic UI","Microsoft YaHei UI","Malgun Gothic",sans-serif}
+/* Only what the overlay windows need to work: picker, recording bar, frame, toast. No design yet. */
+html,body{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none;font:14px system-ui,sans-serif}
 
-/* picker: dim screen, the chosen box is cut out of the dim by a huge shadow */
-body.sel{cursor:crosshair;background:oklch(.14 .01 190/.5)}
-#box{position:fixed;border:1.5px solid var(--accent);background:transparent;box-shadow:0 0 0 100vmax oklch(.14 .01 190/.5);
-  --c:#fff}
+/* picker: the screen is dimmed, the chosen box is cut out of the dim by a huge shadow */
+body.sel{cursor:crosshair;background:rgb(0 0 0/.5)}
 body.sel.has-box{background:transparent}
-/* corner marks: the logo's brackets, drawn on the box */
-#box::before{content:"";position:absolute;inset:-4px;pointer-events:none;
-  background:
-    linear-gradient(var(--c),var(--c)) top left/14px 3px no-repeat,linear-gradient(var(--c),var(--c)) top left/3px 14px no-repeat,
-    linear-gradient(var(--c),var(--c)) top right/14px 3px no-repeat,linear-gradient(var(--c),var(--c)) top right/3px 14px no-repeat,
-    linear-gradient(var(--c),var(--c)) bottom left/14px 3px no-repeat,linear-gradient(var(--c),var(--c)) bottom left/3px 14px no-repeat,
-    linear-gradient(var(--c),var(--c)) bottom right/14px 3px no-repeat,linear-gradient(var(--c),var(--c)) bottom right/3px 14px no-repeat}
-#dims{position:fixed;margin:0;padding:3px 8px;border-radius:7px;background:var(--accent);color:var(--on);font:600 12px var(--m);pointer-events:none;white-space:nowrap}
-.hint{position:fixed;left:50%;top:24px;transform:translateX(-50%);margin:0;padding:9px 16px;border-radius:12px;
-  background:oklch(.19 .012 190/.94);border:1px solid oklch(1 0 0/.12);color:oklch(.95 .008 180);font-size:14px;max-width:80vw;text-align:center;pointer-events:none;box-shadow:0 10px 30px oklch(0 0 0/.4)}
+#box{position:fixed;box-sizing:border-box;border:1px solid #fff;box-shadow:0 0 0 100vmax rgb(0 0 0/.5)}
+#dims,.hint{position:fixed;margin:0;padding:4px 8px;background:#222;color:#fff;pointer-events:none;white-space:nowrap}
+.hint{left:50%;top:24px;transform:translateX(-50%)}
 
-/* control bar */
-body.barpage{display:flex;padding:0}
-.bar{flex:1;display:flex;align-items:center;gap:10px;box-sizing:border-box;margin:0;padding:0 8px 0 14px;border-radius:14px;
-  background:oklch(.19 .012 190/.97);border:1px solid oklch(1 0 0/.14);color:oklch(.95 .008 180);font-size:14px}
-.dot{width:10px;height:10px;border-radius:50%;background:var(--rec);box-shadow:0 0 0 3px oklch(.64 .21 27/.25);animation:pulse 1.2s ease-in-out infinite}
-.rec{font-weight:600;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:oklch(.7 .016 190)}
-.time{font:600 17px var(--m);font-variant-numeric:tabular-nums;color:oklch(.95 .008 180);flex:1}
-.b{display:flex;align-items:center;gap:6px;font:inherit;color:inherit;background:oklch(1 0 0/.09);border:0;border-radius:9px;padding:7px 12px;cursor:pointer}
-.b:hover{background:oklch(1 0 0/.17)}
-.b:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-.b.stop{background:var(--rec);color:#fff;font-weight:600}
-.b.stop:hover{filter:brightness(1.1)}
-.b.stop i{width:9px;height:9px;border-radius:2px;background:#fff}
-@keyframes pulse{50%{opacity:.35}}
-@media (prefers-reduced-motion:reduce){.dot{animation:none}}
+/* recording bar and toast fill their windows */
+.bar,.card:not([hidden]){display:flex;align-items:center;gap:10px;box-sizing:border-box;height:100%;padding:0 12px;background:#222;color:#fff}
+.time,.txt{flex:1;min-width:0}
+.txt b,.txt span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.card.link{cursor:pointer}
+.lead img,.lead video{display:block;width:56px;height:56px;object-fit:cover}
 
-/* frame: solid red; the window's shape (a ring) is set by the app */
-body.framepage{background:var(--red)}
+/* frame: the window's shape (a ring) is set by the app */
+body.framepage{background:red}
