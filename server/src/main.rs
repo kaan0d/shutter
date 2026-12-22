@@ -32,16 +32,24 @@ struct Config {
     max_total: u64,
     /// Files older than this are deleted; None keeps them.
     keep: Option<Duration>,
+    pictures: bool,
+    videos: bool,
+    listen: String,
 }
 
 impl Config {
-    fn from_env() -> Result<Config, String> {
-        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.trim().is_empty());
+    fn read(value: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+        let var = |name: &str| value(name).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
         let number = |name: &str, default: u64| match var(name) {
-            Some(v) => v.trim().parse::<u64>().map_err(|_| format!("{name} must be a whole number")),
+            Some(v) => v.parse::<u64>().map_err(|_| format!("{name} must be a whole number")),
             None => Ok(default),
         };
-        let key = var("SHUTTER_KEY").ok_or("SHUTTER_KEY is missing")?.trim().to_string();
+        let switch = |name: &str| match var(name).as_deref() {
+            None | Some("on" | "1" | "true") => Ok(true),
+            Some("off" | "0" | "false") => Ok(false),
+            _ => Err(format!("{name} must be on or off")),
+        };
+        let key = var("SHUTTER_KEY").ok_or("SHUTTER_KEY is missing")?;
         if key.len() < 24 {
             return Err("SHUTTER_KEY is too short, make one with: openssl rand -hex 32".into());
         }
@@ -52,11 +60,14 @@ impl Config {
         let days = number("SHUTTER_KEEP_DAYS", 0)?;
         Ok(Config {
             key,
-            url: url.trim().trim_end_matches('/').into(),
+            url: url.trim_end_matches('/').into(),
             data: var("SHUTTER_DATA").unwrap_or_else(|| "/data".into()).into(),
             max_file: number("SHUTTER_MAX_MB", 200)? << 20,
             max_total: number("SHUTTER_MAX_TOTAL_MB", 10_240)? << 20,
             keep: (days > 0).then(|| Duration::from_secs(days * 24 * 60 * 60)),
+            pictures: switch("SHUTTER_PICTURES")?,
+            videos: switch("SHUTTER_VIDEOS")?,
+            listen: var("SHUTTER_LISTEN").unwrap_or_else(|| "127.0.0.1:8080".into()),
         })
     }
 
@@ -68,6 +79,31 @@ impl Config {
         let key = self.key.as_bytes();
         given.len() == key.len() && given.iter().zip(key).fold(0, |all, (a, b)| all | (a ^ b)) == 0
     }
+}
+
+/// The value of a line like `NAME=value`.
+fn line_value(text: &str, name: &str) -> Option<String> {
+    text.lines().find_map(|l| l.trim().strip_prefix(name)?.strip_prefix('=')).map(String::from)
+}
+
+/// The program on Windows has its settings and files in one folder. The first start makes them,
+/// with a new key.
+fn at_home(home: &Path) -> Result<Config, String> {
+    let (file, data) = (home.join("settings.txt"), home.join("files"));
+    let bad = |e: std::io::Error| format!("{}: {e}", home.display());
+    std::fs::create_dir_all(&data).map_err(bad)?;
+    if !file.exists() {
+        let mut key = [0u8; 32];
+        getrandom::fill(&mut key).map_err(|e| e.to_string())?;
+        let key: String = key.iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(&file, include_str!("settings.txt").replace("{key}", &key)).map_err(bad)?;
+    }
+    let text = std::fs::read_to_string(&file).map_err(bad)?;
+    let mut c = Config::read(|name| line_value(&text, name)).map_err(|e| format!("{}: {e}", file.display()))?;
+    c.data = data;
+    println!("Shutter server\n\n  Address   {}\n  Key       in {}\n  Files     {}\n", c.url, file.display(), c.data.display());
+    println!("Close this window to stop it. Links only open while it runs.\n");
+    Ok(c)
 }
 
 type Shared = State<Arc<Config>>;
@@ -168,6 +204,9 @@ async fn store(c: &Config, mut form: Multipart) -> Result<String, (StatusCode, S
     let ext = kind(&head).ok_or((StatusCode::UNSUPPORTED_MEDIA_TYPE, "only pictures and videos".to_string()))?;
     out.sync_all().await.map_err(disk)?;
     drop(out);
+    if !(if ["gif", "mp4", "webm"].contains(&ext) { c.videos } else { c.pictures }) {
+        return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, format!("{ext} files are switched off")));
+    }
     let name = format!("{name}.{ext}");
     std::fs::rename(&part.0, c.data.join(&name)).map_err(disk)?;
     Ok(name)
@@ -181,8 +220,8 @@ async fn show(State(c): Shared, Name(name): Name<String>, req: Request) -> Respo
     let mut res = res.into_response();
     for (key, value) in [
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        // short, so that a deleted file does not live on in caches
-        (header::CACHE_CONTROL, "public, max-age=3600"),
+        // ask every time: a deleted file must not live on in browsers or at Cloudflare
+        (header::CACHE_CONTROL, "private, no-cache"),
         (header::HeaderName::from_static("x-robots-tag"), "noindex"),
     ] {
         res.headers_mut().insert(key, HeaderValue::from_static(value));
@@ -251,8 +290,29 @@ async fn stop() {
 }
 
 #[tokio::main]
-async fn main() -> Result<(), String> {
-    let c = Arc::new(Config::from_env()?);
+async fn main() -> std::process::ExitCode {
+    // without settings from outside, Windows users start it with a double click
+    let home = std::env::var_os("LOCALAPPDATA").filter(|_| cfg!(windows) && std::env::var_os("SHUTTER_KEY").is_none());
+    let c = match &home {
+        Some(dir) => at_home(&Path::new(dir).join("shutter-server")),
+        None => Config::read(|name| std::env::var(name).ok()),
+    };
+    let Err(e) = (match c {
+        Ok(c) => run(c).await,
+        Err(e) => Err(e),
+    }) else {
+        return std::process::ExitCode::SUCCESS;
+    };
+    eprintln!("{e}");
+    if home.is_some() {
+        println!("\nPress Enter to close.");
+        let _ = std::io::stdin().read_line(&mut String::new());
+    }
+    std::process::ExitCode::FAILURE
+}
+
+async fn run(c: Config) -> Result<(), String> {
+    let c = Arc::new(c);
     claim(&c.data)?;
     let cleaner = c.clone();
     tokio::spawn(async move {
@@ -262,10 +322,10 @@ async fn main() -> Result<(), String> {
             clean(&cleaner, SystemTime::now());
         }
     });
-    let listen = std::env::var("SHUTTER_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
-    let socket = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
+    let listen = &c.listen;
+    let socket = tokio::net::TcpListener::bind(listen).await.map_err(|e| format!("{listen}: {e}"))?;
     println!("listening on {listen}, links start with {}", c.url);
-    axum::serve(socket, app(c)).with_graceful_shutdown(stop()).await.map_err(|e| e.to_string())
+    axum::serve(socket, app(c.clone())).with_graceful_shutdown(stop()).await.map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -277,7 +337,7 @@ mod tests {
     const PNG: &[u8] = b"\x89PNG\r\n\x1a\n and the rest of it";
 
     fn config(dir: &Path) -> Config {
-        Config { key: KEY.into(), url: "https://ss.example.com".into(), data: dir.into(), max_file: 1000, max_total: 1500, keep: None }
+        Config { key: KEY.into(), url: "https://ss.example.com".into(), data: dir.into(), max_file: 1000, max_total: 1500, keep: None, pictures: true, videos: true, listen: String::new() }
     }
 
     async fn ask(c: Config, req: Request) -> (StatusCode, HeaderMap, Vec<u8>) {
@@ -346,6 +406,35 @@ mod tests {
         for path in ["/secret.txt", "/AAAAAAAAAAAA.part", "/AAAAAAAAAAAA.html", "/..%2Fsecret.txt", "/%2e%2e%2f%2e%2e%2fetc%2fpasswd"] {
             assert_eq!(ask(config(d.path()), call("GET", path, KEY)).await.0, StatusCode::NOT_FOUND, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn pictures_and_videos_can_be_switched_off() {
+        let d = tempfile::tempdir().unwrap();
+        const MP4: &[u8] = b"\0\0\0\x18ftypisom and more";
+        for (pictures, videos, file, ok) in
+            [(false, true, PNG, false), (false, true, MP4, true), (true, false, PNG, true), (true, false, MP4, false), (true, false, b"GIF89a and more", false)]
+        {
+            let (code, ..) = ask(Config { pictures, videos, ..config(d.path()) }, send(KEY, "file", file)).await;
+            assert_eq!(code, if ok { StatusCode::CREATED } else { StatusCode::UNSUPPORTED_MEDIA_TYPE });
+        }
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn the_first_start_on_windows_makes_safe_settings() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("shutter-server");
+        let c = at_home(&home).unwrap();
+        assert!(c.key.len() == 64 && c.listen == "127.0.0.1:8090" && c.pictures && c.videos && c.data == home.join("files"));
+        assert_eq!(at_home(&home).unwrap().key, c.key, "the second start keeps the key");
+        assert_ne!(at_home(&d.path().join("other")).unwrap().key, c.key);
+        let file = home.join("settings.txt");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text.replace("VIDEOS=on", "VIDEOS=off").replace('\n', "\r\n")).unwrap();
+        assert!(!at_home(&home).unwrap().videos);
+        std::fs::write(&file, text.replace("VIDEOS=on", "VIDEOS=maybe")).unwrap();
+        assert!(at_home(&home).is_err());
     }
 
     #[test]

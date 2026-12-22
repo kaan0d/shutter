@@ -1,0 +1,24 @@
+# Settings of the Shutter server. Close its window and start it again after a change.
+# A line that starts with # does nothing.
+
+# The secret key for Shutter: Settings > Sharing. Whoever has it can upload and delete files.
+SHUTTER_KEY={key}
+
+# What the links start with. This one only opens on this computer; the guide shows how to get
+# an address that works everywhere: https://github.com/kaan0d/shutter/tree/main/server
+SHUTTER_URL=http://127.0.0.1:8090
+
+# Who can reach the server: 127.0.0.1 is only this computer (also right for Cloudflare Tunnel),
+# 0.0.0.0 is everyone in your network.
+SHUTTER_LISTEN=127.0.0.1:8090
+
+# What may be uploaded, on or off. A GIF counts as a video.
+SHUTTER_PICTURES=on
+SHUTTER_VIDEOS=on
+
+# Delete files after this many days, 0 keeps them.
+SHUTTER_KEEP_DAYS=0
+
+# Largest file, and all files together, in MB.
+SHUTTER_MAX_MB=200
+SHUTTER_MAX_TOTAL_MB=10240

@@ -1,6 +1,6 @@
 # Shutter server
 
-Keeps the screenshots and recordings that Shutter sends and answers with a link. One small Rust program (axum) in a container, for your own Linux server; no database and no accounts, only one secret key.
+Keeps the screenshots and recordings that Shutter sends and answers with a link. One small Rust program (axum) in a container, for your own Linux server; no database and no accounts, only one secret key. There is also a program for [Windows](WINDOWS.md).
 
 ## Features
 
@@ -67,7 +67,7 @@ curl https://ss.example.com
 
 The last command must answer `Shutter server`.
 
-**5. Connect Shutter:** Settings > Sharing. Enter `https://ss.example.com` and the key (`sudo grep SHUTTER_KEY .env` shows it), then press Test.
+**5. Connect Shutter:** Settings > Sharing. Turn it on, enter `https://ss.example.com` and the key (`sudo grep SHUTTER_KEY .env` shows it), then press Test.
 
 The folder now looks like this:
 
@@ -86,6 +86,8 @@ Lines in `.env`; run `sudo docker compose up -d` after a change.
 | --- | --- | --- |
 | `DOMAIN` | | domain of the links |
 | `SHUTTER_KEY` | | secret key, at least 24 characters |
+| `SHUTTER_PICTURES` | on | `off` refuses pictures |
+| `SHUTTER_VIDEOS` | on | `off` refuses videos and GIFs |
 | `SHUTTER_KEEP_DAYS` | 0 | delete files after this many days, 0 keeps them |
 | `SHUTTER_MAX_MB` | 200 | largest file |
 | `SHUTTER_MAX_TOTAL_MB` | 10240 | all files together; uploads are refused above it |
@@ -117,5 +119,5 @@ curl -X DELETE -H "Authorization: Bearer KEY" https://ss.example.com/k7Qm2xVb9Ta
 ## Limits
 
 - One key for everyone who uploads; there are no separate users.
-- Browsers may keep a deleted file for up to an hour.
+- A deleted file is gone from the server, but not from people who saved it.
 - Deleting a file in Explorer does not delete it on the server; deleting it in Shutter asks about both.

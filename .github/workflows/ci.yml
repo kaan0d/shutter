@@ -96,6 +96,35 @@ jobs:
         if: failure()
         run: cd /opt/shutter && sudo docker compose logs
 
+  server-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and build
+        working-directory: server
+        run: |
+          cargo test --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked
+      - name: Start it like a user and share a picture
+        shell: bash
+        run: |
+          (sleep 40 | server/target/release/shutter-server.exe) &
+          curl -sS --retry 20 --retry-delay 1 --retry-all-errors --fail http://127.0.0.1:8090
+          key=$(sed -n 's/^SHUTTER_KEY=//p' "$LOCALAPPDATA/shutter-server/settings.txt" | tr -d '\r')
+          url=$(curl -sS --fail -H "Authorization: Bearer $key" -F "file=@docs/home.png" http://127.0.0.1:8090/upload | jq -r .url)
+          echo "$url"
+          curl -sS --fail "$url" | cmp - docs/home.png
+          curl -sS --fail -X DELETE -H "Authorization: Bearer $key" "$url"
+          test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 404
+          taskkill //F //IM shutter-server.exe
+      - uses: actions/upload-artifact@v7
+        with:
+          name: shutter-server
+          path: server/target/release/shutter-server.exe
+          if-no-files-found: error
+
   # a computer that has never seen the app: real downloads, no build tools involved
   install:
     needs: test

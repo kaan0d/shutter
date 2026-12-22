@@ -26,12 +26,17 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: shutter-setup
+      - uses: actions/download-artifact@v8
+        with:
+          name: shutter-server
       # proof that the file was built here; not available for private repositories
       - uses: actions/attest-build-provenance@v4
         if: ${{ !github.event.repository.private }}
         with:
-          subject-path: shutter-setup.exe
+          subject-path: |
+            shutter-setup.exe
+            shutter-server.exe
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" shutter-setup.exe --verify-tag --generate-notes --title "Shutter ${GITHUB_REF_NAME#v}"
+        run: gh release create "$GITHUB_REF_NAME" shutter-setup.exe shutter-server.exe --verify-tag --generate-notes --title "Shutter ${GITHUB_REF_NAME#v}"
