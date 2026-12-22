@@ -198,12 +198,12 @@ pub fn watch(app: &AppHandle) {
         return;
     }
     STATE.lock().unwrap().installed = true;
+    if !note().exists() {
+        let _ = fs::remove_dir_all(folder()); // left by the last update; before a check can fill it
+    }
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(FIRST);
-        if !note().exists() {
-            let _ = fs::remove_dir_all(folder()); // left by the last update
-        }
         loop {
             if ui::settings(&app).auto_update {
                 check(&app);
