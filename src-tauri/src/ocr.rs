@@ -289,7 +289,8 @@ mod tests {
     #[test]
     fn reads_small_screen_text() {
         let img = image::load_from_memory(include_bytes!("../testdata/ocr.png")).unwrap();
-        let mut ways: Vec<fn(&DynamicImage) -> Result<String, String>> = Vec::new();
+        type Read = fn(&DynamicImage) -> Result<String, String>;
+        let mut ways: Vec<Read> = Vec::new();
         if engine().is_some() {
             ways.push(read_windows);
         }

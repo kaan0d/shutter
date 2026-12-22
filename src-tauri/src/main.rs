@@ -208,14 +208,14 @@ fn main() {
         ])
         .on_window_event(|w, ev| {
             // the main window hides to the tray instead of ending the app
-            if w.label() == "main" {
-                if let tauri::WindowEvent::CloseRequested { api, .. } = ev {
-                    api.prevent_close();
-                    if ui::settings(w.app_handle()).close_to_tray {
-                        let _ = w.hide();
-                    } else {
-                        quit(w.app_handle());
-                    }
+            if w.label() == "main"
+                && let tauri::WindowEvent::CloseRequested { api, .. } = ev
+            {
+                api.prevent_close();
+                if ui::settings(w.app_handle()).close_to_tray {
+                    let _ = w.hide();
+                } else {
+                    quit(w.app_handle());
                 }
             }
         })
@@ -288,10 +288,8 @@ fn main() {
         .expect("shutter failed to start");
     app.run(|_, ev| {
         // the app lives in the tray: closing the last picker must not end it
-        if let RunEvent::ExitRequested { api, code, .. } = ev {
-            if code.is_none() {
-                api.prevent_exit();
-            }
+        if let RunEvent::ExitRequested { api, code: None, .. } = ev {
+            api.prevent_exit();
         }
     });
 }

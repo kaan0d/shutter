@@ -2,6 +2,7 @@
 name = "shutter"
 version = "0.2.0"
 edition = "2024"
+license = "MIT"
 repository = "https://github.com/kaan0d/shutter"
 
 [build-dependencies]
