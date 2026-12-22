@@ -1,5 +1,7 @@
 # Shutter server on Linux: technical guide
 
+![Shutter on a Linux server, at night](../docs/pictures/linux.png)
+
 One Rust program (axum) that stores the screenshots and recordings Shutter sends and answers with a link. Files are the only storage: no database, no accounts, one secret key. New to servers? Use the [step by step guide](LINUX-EASY.md). There is also a program for [Windows](WINDOWS.md).
 
 Contents: [How it works](#how-it-works) · [Setup](#setup) · [HTTPS](#https-with-the-included-caddy) · [Settings](#settings) · [HTTP interface](#http-interface) · [Storage](#storage) · [Security](#security) · [Operation](#operation) · [Troubleshooting](#troubleshooting) · [Without Docker](#without-docker) · [Limits](#limits)

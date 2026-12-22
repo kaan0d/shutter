@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Drawings of the guides, made into pictures by make.mjs</title>
+<link rel="stylesheet" href="/tokens.css">
+<style>
+html,body{height:auto;overflow:visible;background:transparent}
+:root{--mark:#ffcf8a;--ink:#1c1d20}
+figure{position:relative;width:960px;margin:0 0 40px;border-radius:18px;overflow:hidden;font-size:16px;background:var(--background)}
+.pad{padding:44px 48px}
+.mark{display:inline-grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;background:var(--mark);color:var(--ink);font:700 16px/1 var(--font)}
+.sky{position:absolute;inset:0;width:100%;height:100%}
+
+/* covers */
+.cover{width:1200px;height:440px}
+.cover .say{position:absolute;left:64px;top:0;bottom:0;display:flex;flex-direction:column;justify-content:center;gap:14px;max-width:500px;color:#fff}
+.cover h1{margin:0;display:flex;align-items:center;gap:18px;font:650 58px/1.05 var(--font);letter-spacing:-.02em}
+.cover h1 svg{width:54px;height:54px}
+.cover p{margin:0;font-size:22px;line-height:1.4;color:rgb(255 255 255/.86)}
+.sel{position:absolute;left:592px;top:62px;width:318px;height:262px;border:2px solid #fff;box-shadow:0 0 0 2000px rgb(18 19 21/.42)}
+.sel i{position:absolute;width:10px;height:10px;background:#fff;border-radius:2px}
+.sel b{position:absolute;left:0;top:-36px;padding:3px 10px;border-radius:6px;background:var(--surface-1);border:1px solid var(--border);font:500 14px/1.5 var(--font)}
+.cover .panel{position:absolute;right:40px;bottom:32px;width:330px;border-radius:12px;box-shadow:0 18px 50px rgb(0 0 0/.5)}
+
+/* things on a cover or a drawing */
+.term{border-radius:12px;background:#141517;border:1px solid var(--border);font:400 15.5px/1.75 var(--mono);color:#cfd1d6;overflow:hidden}
+.term header,.win header{display:flex;align-items:center;gap:10px;height:38px;padding:0 14px;background:var(--surface-2);border-bottom:1px solid var(--border-subtle);font:500 13.5px/1 var(--font);color:var(--text-secondary)}
+.term header::after,.win header::after{content:"–   □   ✕";margin-left:auto;letter-spacing:.1em;color:var(--text-muted);white-space:pre}
+.term pre{margin:0;padding:16px 20px;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}
+.term em{font-style:normal;color:#fff;font-weight:600}
+.term s{text-decoration:none;color:#7d8087}
+.term u{text-decoration:none;color:#7fd1a8}
+.key{padding:2px 4px;border-radius:4px;background:var(--mark);color:var(--ink)}
+.win{border-radius:12px;background:var(--surface-1);border:1px solid var(--border);overflow:hidden}
+.field{display:grid;grid-template-columns:30px 150px 1fr;align-items:center;gap:16px;padding:9px 0}
+.field span{color:var(--text-secondary)}
+.field b{display:flex;align-items:center;height:44px;padding:0 14px;border:1px solid var(--control-border);border-radius:8px;background:var(--background);font-weight:500}
+.field b.pick::after{content:"";margin-left:auto;width:8px;height:8px;border:solid var(--text-secondary);border-width:0 2px 2px 0;transform:rotate(45deg) translate(-2px,-2px)}
+.go{display:inline-flex;align-items:center;height:42px;padding:0 22px;border-radius:8px;background:var(--accent);color:var(--accent-foreground);font-weight:600}
+.row{display:flex;align-items:center;gap:16px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:start}
+.cap{display:flex;align-items:center;gap:12px;margin:0 0 14px;font-weight:600}
+.url{display:flex;align-items:center;flex:1;height:28px;padding:0 14px;border-radius:14px;background:var(--background);color:var(--text-primary);font-size:14px}
+.page{display:grid;place-items:center;height:128px;background:#fff;color:#222;font:400 21px var(--mono)}
+
+/* paths of a file */
+.path{display:grid;grid-template-columns:1fr 110px 1fr 110px 1fr;align-items:center;text-align:center}
+.stop{display:flex;flex-direction:column;align-items:center;gap:14px}
+.stop .pic{display:grid;place-items:center;width:200px;height:138px}
+.stop b{font-size:18px}
+.stop small{font-size:14.5px;line-height:1.45;color:var(--text-secondary)}
+.way{display:flex;flex-direction:column;align-items:center;gap:8px;padding-bottom:76px;font-size:13.5px;color:var(--mark)}
+.way svg{width:100px;height:16px}
+.art{width:180px;height:130px;fill:none;stroke:#d9dbe0;stroke-width:3;stroke-linejoin:round;stroke-linecap:round}
+</style>
+
+<svg width="0" height="0" style="position:absolute">
+  <symbol id="logo" viewBox="40 40 176 176"><g fill="currentColor"><path opacity=".5" d="M40 40h104v48H40z"/><path d="M168 40h48v104h-48zM112 168h104v48H112zM40 112h48v104H40z"/></g></symbol>
+  <symbol id="go" viewBox="0 0 100 16"><path d="M2 8h90M86 2l7 6-7 6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="hills" viewBox="0 0 1200 440" preserveAspectRatio="none">
+    <path d="M0 300 180 150l150 130L520 90l190 190 90-60 160 96 140-70 100 60v124H0z" fill="var(--far)"/>
+    <path d="M0 300 180 150l150 130L520 90l205 210z" fill="var(--near)"/>
+    <path d="M0 300h1200v140H0z" fill="var(--lake)"/>
+    <path d="M700 330h300M760 352h190M660 376h250M800 402h120" stroke="var(--light)" stroke-width="4" stroke-linecap="round" opacity=".5"/>
+  </symbol>
+</svg>
+
+<!-- the README -->
+<figure class="cover" id="hero" style="--far:#2b2f55;--near:#1e2342;--lake:#8a5a63;--light:#f0b27a">
+  <svg class="sky"><defs><linearGradient id="d" x2="0" y2="1"><stop stop-color="#26305e"/><stop offset=".45" stop-color="#8a5166"/><stop offset=".72" stop-color="#e08d6d"/></linearGradient></defs><rect width="100%" height="100%" fill="url(#d)"/><circle cx="742" cy="208" r="58" fill="#ffe0ac"/><use href="#hills" width="1200" height="440"/></svg>
+  <div class="sel"><b>954 × 786</b><i style="left:-6px;top:-6px"></i><i style="right:-6px;top:-6px"></i><i style="left:-6px;bottom:-6px"></i><i style="right:-6px;bottom:-6px"></i></div>
+  <div class="say"><h1><svg><use href="#logo"/></svg>Shutter</h1><p>Capture it, mark it, record it, read its text, or send a link. All on your own machines.</p></div>
+  <img class="panel" src="/shot/panel-plain.png" alt="">
+</figure>
+
+<!-- the server guides -->
+<figure class="cover" id="linux" style="height:360px;--far:#1d2748;--near:#141b36;--lake:#1a2342;--light:#dfe6ff">
+  <svg class="sky" viewBox="0 0 1200 360" preserveAspectRatio="none"><defs><linearGradient id="n" x2="0" y2="1"><stop stop-color="#0c1226"/><stop offset="1" stop-color="#33426e"/></linearGradient></defs><rect width="1200" height="360" fill="url(#n)"/><g fill="#fff"><circle cx="90" cy="50" r="1.600"/><circle cx="210" cy="96" r="1.200"/><circle cx="330" cy="40" r="2"/><circle cx="430" cy="84" r="1.300"/><circle cx="560" cy="36" r="1.600"/><circle cx="655" cy="100" r="1.200"/><circle cx="1010" cy="34" r="1.500"/><circle cx="1130" cy="80" r="2"/><circle cx="1070" cy="140" r="1.200"/></g><circle cx="590" cy="80" r="30" fill="#eef1ff"/><circle cx="603" cy="72" r="26" fill="#121a34"/><use href="#hills" y="-20" width="1200" height="380"/></svg>
+  <div class="say"><h1 style="font-size:46px"><svg style="width:42px;height:42px"><use href="#logo"/></svg>Linux server</h1><p>Your links work day and night, also while your computer sleeps.</p></div>
+  <div class="term" style="position:absolute;right:56px;top:74px;width:470px;box-shadow:0 18px 50px rgb(0 0 0/.5)"><header>your server</header><pre><s>$</s> <em>sudo docker compose up -d</em>
+ <u>✔</u> Container shutter-shutter-1  <u>Started</u>
+ <u>✔</u> Container shutter-caddy-1    <u>Started</u>
+<s>$</s> <em>curl https://ss.example.com</em>
+Shutter server</pre></div>
+</figure>
+
+<figure class="cover" id="windows" style="height:360px;--far:#6f7fa8;--near:#4c5b85;--lake:#a9b7cf;--light:#fff6df">
+  <svg class="sky" viewBox="0 0 1200 360" preserveAspectRatio="none"><defs><linearGradient id="shade"><stop stop-color="#1e2a4a" stop-opacity=".62"/><stop offset=".55" stop-color="#1e2a4a" stop-opacity=".45"/><stop offset="1" stop-color="#1e2a4a" stop-opacity="0"/></linearGradient><linearGradient id="m" x2="0" y2="1"><stop stop-color="#3f5f96"/><stop offset=".6" stop-color="#c79a9c"/><stop offset="1" stop-color="#ffd9a3"/></linearGradient></defs><rect width="1200" height="360" fill="url(#m)"/><circle cx="640" cy="215" r="50" fill="#fff1cf"/><use href="#hills" y="-20" width="1200" height="380"/><rect width="900" height="360" fill="url(#shade)"/></svg>
+  <div class="say"><h1 style="font-size:46px"><svg style="width:42px;height:42px"><use href="#logo"/></svg>Windows server</h1><p>Your own computer keeps the files. One window: open is on, closed is off.</p></div>
+  <div class="term" style="position:absolute;right:56px;top:62px;width:470px;font-size:14px;box-shadow:0 18px 50px rgb(20 20 40/.45)"><header>shutter-server.exe</header><pre>Shutter server
+
+  Address   <em>http://127.0.0.1:8090</em>
+  Files     C:\Users\you\AppData\Local\...
+
+<s>Close this window to stop it.
+Links only open while it runs.</s></pre></div>
+</figure>
+
+<figure class="pad" id="flow">
+  <div class="path">
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><rect x="14" y="12" width="152" height="92" rx="8"/><path d="M66 124h48M90 104v20"/><path d="M50 36h80v46H50z" stroke="#ffcf8a" stroke-dasharray="8 7"/></svg></div><b>1. You take a screenshot</b><small>and click the chain button</small></div>
+    <div class="way"><svg><use href="#go"/></svg>with your key</div>
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><rect x="38" y="10" width="104" height="32" rx="6"/><rect x="38" y="49" width="104" height="32" rx="6"/><rect x="38" y="88" width="104" height="32" rx="6"/><path d="M52 26h34M52 65h34M52 104h34"/><g fill="#ffcf8a" stroke="none"><circle cx="126" cy="26" r="5"/><circle cx="126" cy="65" r="5"/><circle cx="126" cy="104" r="5"/></g></svg></div><b>2. Your server keeps it</b><small>under a name nobody can guess</small></div>
+    <div class="way"><svg><use href="#go"/></svg>only the link</div>
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><path d="M20 22h140a8 8 0 0 1 8 8v58a8 8 0 0 1-8 8H78l-26 24V96H20a8 8 0 0 1-8-8V30a8 8 0 0 1 8-8z"/><path d="M82 66a13 13 0 0 0 19 1l11-11a13 13 0 0 0-18-18l-6 6M98 52a13 13 0 0 0-19-1L68 62a13 13 0 0 0 18 18l6-6" stroke="#ffcf8a"/></svg></div><b>3. You paste the link</b><small>whoever has it can open the file</small></div>
+  </div>
+</figure>
+
+<!-- step pictures -->
+<figure class="pad" id="dns">
+  <div class="win"><header>Add a DNS record, at your domain seller</header><div style="padding:20px 28px 26px">
+    <div class="field"><i class="mark" style="font-style:normal">1</i><span>Type</span><b class="pick">A</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">2</i><span>Name or Host</span><b>ss</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">3</i><span>Value or Content</span><b>203.0.113.10</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">4</i><span></span><div><span class="go" style="color:var(--accent-foreground)">Save</span></div></div>
+  </div></div>
+</figure>
+
+<figure class="pad" id="ssh">
+  <div class="term"><header>Windows PowerShell</header><pre><s>PS C:\Users\you></s> <em>ssh root@203.0.113.10</em>
+Are you sure you want to continue connecting (yes/no/[fingerprint])? <em>yes</em>
+root@203.0.113.10's password: <span class="key">you type, nothing appears: that is normal</span>
+
+root@server:~# <s>now you are on your server</s></pre></div>
+</figure>
+
+<figure class="pad" id="started">
+  <div class="cols" style="grid-template-columns:1.25fr 1fr">
+    <div><p class="cap"><i class="mark" style="font-style:normal">1</i>The server starts</p><div class="term" style="font-size:14px"><header>your server</header><pre> <u>✔</u> Image shutter-server          <u>Built</u>
+ <u>✔</u> Container shutter-shutter-1   <u>Started</u>
+ <u>✔</u> Container shutter-caddy-1     <u>Started</u>
+root@server:/opt/shutter#</pre></div></div>
+    <div><p class="cap"><i class="mark" style="font-style:normal">2</i>The browser finds it</p><div class="win"><header style="padding-right:14px"><span class="url">https://ss.example.com</span></header><div class="page">Shutter server</div></div></div>
+  </div>
+</figure>
+
+<figure class="pad" id="key-linux">
+  <div class="term"><header>your server</header><pre>root@server:~# <em>sudo grep SHUTTER_KEY /opt/shutter/.env</em>
+SHUTTER_KEY=<span class="key">copy only this long part, after the = sign</span></pre></div>
+</figure>
+
+<figure class="pad" id="key-windows">
+  <div class="cols" style="grid-template-columns:1fr 1.25fr">
+    <div><p class="cap"><i class="mark" style="font-style:normal">1</i>Windows key + R</p><div class="win"><header>Run</header><div style="padding:22px"><div class="field" style="grid-template-columns:50px 1fr;padding:0 0 18px"><span>Open:</span><b style="font-size:14px">%LOCALAPPDATA%\shutter-server</b></div><span class="go">OK</span></div></div></div>
+    <div><p class="cap"><i class="mark" style="font-style:normal">2</i>Open “settings”, copy the key</p><div class="term" style="font-size:14px"><header>settings.txt</header><pre><s># The secret key for Shutter: Settings > Sharing.</s>
+SHUTTER_KEY=<span class="key">copy only this long part</span>
+
+<s># What the links start with.</s>
+SHUTTER_URL=http://127.0.0.1:8090</pre></div></div>
+  </div>
+</figure>
+
+<figure class="pad" id="window">
+  <div class="term"><header>shutter-server.exe</header><pre>Shutter server
+
+  Address   <em>http://127.0.0.1:8090</em>
+  Key       in C:\Users\you\AppData\Local\shutter-server\settings.txt
+  Files     C:\Users\you\AppData\Local\shutter-server\files
+
+Close this window to stop it. Links only open while it runs.</pre></div>
+</figure>
+
+<figure class="pad" id="tunnel">
+  <div class="path">
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><path d="M20 58 90 12l70 46v60H20z"/><rect x="58" y="62" width="64" height="38" rx="4"/><path d="M78 112h24"/></svg></div><b>Your computer</b><small>router closed, address hidden</small></div>
+    <div class="way"><svg><use href="#go"/></svg>calls out</div>
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><path d="M52 100a28 28 0 0 1-2-56 40 40 0 0 1 76-8 32 32 0 0 1 6 64z"/><path d="M76 72l12 12 22-24" stroke="#ffcf8a" stroke-width="5"/></svg></div><b>Cloudflare</b><small>shows your files over https</small></div>
+    <div class="way"><svg style="transform:scaleX(-1)"><use href="#go"/></svg>opens the link</div>
+    <div class="stop"><div class="pic"><svg class="art" viewBox="0 0 180 130"><rect x="60" y="8" width="60" height="114" rx="10"/><path d="M82 110h16"/><path d="M70 74l12-14 10 10 8-8 10 12" stroke="#ffcf8a"/><circle cx="100" cy="42" r="6" stroke="#ffcf8a"/></svg></div><b>Your friend</b><small>anywhere in the world</small></div>
+  </div>
+</figure>
+
+<figure class="pad" id="route">
+  <div class="win"><header>Cloudflare: Published application</header><div style="padding:20px 28px 26px">
+    <div class="field"><i class="mark" style="font-style:normal">1</i><span>Subdomain</span><b>ss</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">2</i><span>Domain</span><b class="pick">example.com</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">3</i><span>Service URL</span><b>http://localhost:8090</b></div>
+    <div class="field"><i class="mark" style="font-style:normal">4</i><span></span><div><span class="go" style="color:var(--accent-foreground)">Add route</span></div></div>
+  </div></div>
+</figure>
+</html>

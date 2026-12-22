@@ -1,17 +1,20 @@
 # Shutter server on Windows, step by step
 
+![Shutter on a Windows computer, in the morning](../docs/pictures/windows.png)
+
 This guide is for people who have never set up a server. It says what to click and what you should see. If you know tunnels and ports, the [technical guide](WINDOWS.md) is shorter to follow.
+
+![You take a screenshot, your server keeps it, you paste the link](../docs/pictures/flow.png)
 
 The guide has two parts:
 
 - **Part A** (5 minutes) starts the server. The links then only open **on your own computer**. That is good for trying it out.
 - **Part B** (about 30 minutes) makes links that open **for everyone**. You need a free Cloudflare account and a domain such as `example.com`.
 
-**Good to know before you start**
-
-- Links only open while your computer is on, awake, and the server window is open. If your links must always work, rent a small Linux server and use the [Linux guide](LINUX-EASY.md).
-- After part B, everyone who has a link can open that file. Do not upload passwords, bank pages or private messages.
-- Never open a port on your router for this, even if a video on the internet says so. Part B works without it.
+> [!WARNING]
+> - Links only open while your computer is on, awake, and the server window is open. If your links must always work, rent a small Linux server and use the [Linux guide](LINUX-EASY.md).
+> - After part B, everyone who has a link can open that file. Do not upload passwords, bank pages or private messages.
+> - Never open a port on your router for this, even if a video on the internet says so. Part B works without it.
 
 ## Part A: Start the server
 
@@ -28,6 +31,8 @@ The guide has two parts:
 
 **You should see** a black window with `Shutter server`, an address, and two folders. Leave this window open: **closing it switches the server off.**
 
+![The window of the running server](../docs/pictures/window.png)
+
 Check it: open your browser and go to `http://127.0.0.1:8090`. **You should see** the words `Shutter server`.
 
 ### Step 3: Copy the key
@@ -42,20 +47,24 @@ Check it: open your browser and go to `http://127.0.0.1:8090`. **You should see*
 3. Double-click **settings**. It opens in Notepad.
 4. Find the line that starts with `SHUTTER_KEY=`. Select everything **after** the `=` and press **Ctrl+C**.
 
-The key is like a password: do not show it to anyone.
+![1 the Run window, 2 the key in the settings](../docs/pictures/key-windows.png)
+
+> [!IMPORTANT]
+> The key is like a password. Do not show it to anyone.
 
 ### Step 4: Connect Shutter
 
 1. Open **Shutter**.
 2. Click **Settings** at the top, then the **Sharing** tab.
-3. Click the switch next to **Share with a link**, so that it is on.
-4. Click the field **Server address** and enter `http://127.0.0.1:8090`
-5. Click the field **Secret key**, paste the key with **Ctrl+V** and press **Enter**.
-6. Click **Test**.
+3. Now follow the numbers in the picture:
+   - **1** Switch **Share with a link** on.
+   - **2** Click **Server address** and enter `http://127.0.0.1:8090` (the picture shows another address).
+   - **3** Click **Secret key**, paste the key with **Ctrl+V** and press **Enter**.
+   - **4** Click **Test**.
+
+![The Sharing settings: 1 the switch, 2 the address, 3 the key, 4 Test](../docs/pictures/sharing.png)
 
 **You should see** `It works. The test picture was deleted again.`
-
-![The Sharing settings of Shutter](../docs/sharing.png)
 
 ### Step 5: Share something
 
@@ -63,11 +72,15 @@ The key is like a password: do not show it to anyone.
 2. A small panel appears at the bottom right. Click the **chain** button (**Upload and copy link**).
 3. When it says **Link copied**, paste the link into your browser with **Ctrl+V**. The picture opens.
 
+<img src="../docs/pictures/panel.png" width="380" alt="The panel after a screenshot, with the chain button marked">
+
 This link works only on your computer. For links that you can send to others, go on with part B.
 
 ## Part B: Links for everyone
 
 Cloudflare is a company that stands between your computer and the internet. A small program on your computer connects to Cloudflare, and Cloudflare shows your files to visitors. Nobody sees your home address, and nothing on your router changes. The files pass through Cloudflare on their way.
+
+![Your computer calls out to Cloudflare; your friend opens the link there](../docs/pictures/tunnel.png)
 
 In this part, replace `example.com` with your own domain.
 
@@ -111,6 +124,8 @@ In this part, replace `example.com` with your own domain.
 4. For **Service URL** enter `http://localhost:8090`
 5. Click **Add route**.
 
+![The fields of the published application](../docs/pictures/route.png)
+
 **You should see**, when you open `https://ss.example.com` (your own name) in the browser, the words `Shutter server`. It can take a minute.
 
 ### Step 10: Tell the server its new name
@@ -148,12 +163,15 @@ Also stop the computer from falling asleep: open **Settings**, **System**, **Pow
 
 ## Take files back, or stop everything
 
+![The menu of a file in Captures, with Remove from server marked](../docs/pictures/remove.png)
+
 - **One file:** in Shutter open **Captures**, click the file with the **right mouse button** and choose **Remove from server**. The link stops working at once.
 - **Everything, right now:** close the black server window. No link opens any more.
 - **No more link buttons:** in Shutter, **Settings**, **Sharing**, switch **Share with a link** off.
 - **Only some kinds:** the switches under **What may be uploaded** do that for screenshots and recordings.
 
-**Upload every screenshot** and **Upload every recording** send everything without asking. Leave them off unless you really want that.
+> [!CAUTION]
+> **Upload every screenshot** and **Upload every recording** send everything without asking. Leave them off unless you really want that.
 
 ## If something does not work
 

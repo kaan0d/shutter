@@ -1,5 +1,7 @@
 # Shutter server on Windows: technical guide
 
+![Shutter on a Windows computer, in the morning](../docs/pictures/windows.png)
+
 `shutter-server.exe` is the same program as the [Linux server](LINUX.md), built for Windows as one file. It stores what Shutter sends on your own computer and answers with a link. New to servers? Use the [step by step guide](WINDOWS-EASY.md). For links that must work all the time, a Linux server is the better choice.
 
 Contents: [Setup](#setup) · [Settings](#settings) · [Public links with Cloudflare Tunnel](#public-links-with-cloudflare-tunnel) · [Your own network](#your-own-network) · [Start with Windows](#start-with-windows) · [Security](#security) · [Troubleshooting](#troubleshooting) · [Remove](#remove) · [Build](#build)
@@ -40,6 +42,8 @@ If the environment variable `SHUTTER_KEY` is set, `settings.txt` is ignored and 
 The HTTP interface, the status codes and the names of the files are the same as [on Linux](LINUX.md#http-interface).
 
 ## Public links with Cloudflare Tunnel
+
+![The computer connects outwards to Cloudflare; visitors open the link there](../docs/pictures/tunnel.png)
 
 `cloudflared` runs as a Windows service and connects outwards to Cloudflare, so no port of the router is opened and the home address stays hidden. TLS ends at Cloudflare: Cloudflare can technically see the files. It needs an account and a domain that uses the nameservers of Cloudflare.
 

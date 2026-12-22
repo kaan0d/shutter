@@ -1,5 +1,7 @@
 # Shutter
 
+![Shutter: an area of a sunset is selected, and its link is copied](docs/pictures/hero.png)
+
 [![CI](https://github.com/kaan0d/shutter/actions/workflows/ci.yml/badge.svg)](https://github.com/kaan0d/shutter/actions/workflows/ci.yml)
 
 Screenshots, screen recordings, offline text recognition and an image editor for Windows, in a 2.2 MB setup file. Tauri 2, Rust and vanilla JS; the capture engine is ffmpeg `gdigrab`.
@@ -23,6 +25,12 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details. Videos can be trimmed.
 - **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
 - **App:** tray menu, global shortcuts with conflict check, PrintScreen with any held keys except the excluded ones, start with Windows, automatic updates, English and Turkish.
+
+## Share with your own link
+
+![You take a screenshot, your server keeps it, you paste the link](docs/pictures/flow.png)
+
+No cloud account: the files stay on your machine. Set it up on a [Linux server](server/LINUX-EASY.md) or your [Windows computer](server/WINDOWS-EASY.md), with every click explained, or read [more about the server](server/README.md).
 
 ## Setup
 
@@ -71,6 +79,7 @@ src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, oc
 server/          the optional upload server (axum) and its guides for Linux and Windows
 setup/           packs the release build into the setup file
 ui/              index.html + js/ (main window), capture* and toast (overlays), setup.*, lang/ (en, tr)
+docs/art/        drawings of the guides; make.mjs turns them and the real pages into docs/pictures
 scripts/         ffmpeg and model download, setup build, dev restart, pictures of the OCR test set
 ```
 

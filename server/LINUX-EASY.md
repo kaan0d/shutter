@@ -1,8 +1,14 @@
 # Shutter server on Linux, step by step
 
+![Shutter on a Linux server, at night](../docs/pictures/linux.png)
+
 This guide is for people who have never set up a server. You copy commands, paste them, and compare what you see. It takes about 30 minutes. If you know Docker, the [technical guide](LINUX.md) is shorter to follow.
 
 At the end, one click in Shutter uploads a screenshot to your own server and copies a link such as `https://ss.example.com/k7Qm2xVb9TaZ.png`.
+
+![You take a screenshot, your server keeps it, you paste the link](../docs/pictures/flow.png)
+
+**The way:** [name](#step-1-point-the-name-to-your-server) · [connect](#step-2-connect-to-your-server) · [Docker](#step-4-install-docker) · [folder and key](#step-5-make-the-folder-for-shutter) · [start](#step-8-start-it) · [Shutter](#step-9-connect-shutter) · [share](#step-10-share-something)
 
 ## Before you start
 
@@ -19,7 +25,8 @@ In this guide, replace these two everywhere with your own:
 | `203.0.113.10` | the IP address of your server |
 | `ss.example.com` | `ss.` and your domain |
 
-**Good to know about safety:** everyone who has a link can open that file. Do not upload passwords, bank pages or private messages.
+> [!WARNING]
+> Everyone who has a link can open that file. Do not upload passwords, bank pages or private messages.
 
 ## Step 1: Point the name to your server
 
@@ -33,6 +40,8 @@ In this guide, replace these two everywhere with your own:
    | Name or Host | `ss` |
    | Value, Content or Points to | `203.0.113.10` |
    | TTL | leave it as it is |
+
+![The four fields of the DNS record](../docs/pictures/dns.png)
 
 4. If your domain is at Cloudflare, click the orange cloud next to **Proxy status** so that it says **DNS only**.
 5. Click **Save**.
@@ -56,9 +65,12 @@ nslookup ss.example.com
 2. The first time it asks `Are you sure you want to continue connecting`. Type `yes` and press **Enter**.
 3. Type the password and press **Enter**. **Nothing appears while you type the password.** That is normal.
 
+![What the window shows while you connect](../docs/pictures/ssh.png)
+
 **You should see** a line that ends with `#` or `$`. From now on, everything you enter in this window happens on your server.
 
-To paste a command into this window: copy it here, then **click the right mouse button** in the window, then press **Enter**. If a command asks for a password after `sudo`, it is the same password again.
+> [!TIP]
+> To paste a command into this window: copy it here, then **click the right mouse button** in the window, then press **Enter**. If a command asks for a password after `sudo`, it is the same password again.
 
 ## Step 3: Check that the server is free
 
@@ -139,7 +151,9 @@ echo "COMPOSE_PROFILES=caddy" | sudo tee -a .env
 sudo chmod 600 .env
 ```
 
-**You should see** your domain, a long key and `COMPOSE_PROFILES=caddy`. The key is like a password: do not show it to anyone.
+**You should see** your domain, a long key and `COMPOSE_PROFILES=caddy`. 
+> [!IMPORTANT]
+> The key is like a password. Do not show it to anyone.
 
 ## Step 7: Open the doors 80 and 443
 
@@ -162,6 +176,8 @@ This takes a few minutes the first time and shows a lot of text. Wait until the 
 
 Now open your browser and go to `https://ss.example.com` (your own name). **You should see** the words `Shutter server`. If the page does not open, wait one minute and reload; the certificate may still be on its way.
 
+![1 the server starts, 2 the browser shows Shutter server](../docs/pictures/started.png)
+
 ## Step 9: Connect Shutter
 
 1. In the black window, show the key:
@@ -170,17 +186,20 @@ Now open your browser and go to `https://ss.example.com` (your own name). **You 
    sudo grep SHUTTER_KEY /opt/shutter/.env
    ```
 
+   ![Only the part after the equals sign is the key](../docs/pictures/key-linux.png)
+
 2. Select the long text **after** `SHUTTER_KEY=` with the mouse and copy it with **Ctrl+C**. (Press it only while text is selected.)
 3. Open **Shutter** on your computer.
 4. Click **Settings** at the top, then the **Sharing** tab.
-5. Click the switch next to **Share with a link**, so that it is on.
-6. Click the field **Server address** and enter `https://ss.example.com` (your own name).
-7. Click the field **Secret key**, paste the key with **Ctrl+V** and press **Enter**.
-8. Click **Test**.
+5. Now follow the numbers in the picture:
+   - **1** Switch **Share with a link** on.
+   - **2** Click **Server address** and enter `https://ss.example.com` (your own name).
+   - **3** Click **Secret key**, paste the key with **Ctrl+V** and press **Enter**.
+   - **4** Click **Test**.
+
+![The Sharing settings: 1 the switch, 2 the address, 3 the key, 4 Test](../docs/pictures/sharing.png)
 
 **You should see** `It works. The test picture was deleted again.`
-
-![The Sharing settings of Shutter](../docs/sharing.png)
 
 Type `exit` and press **Enter** in the black window. You can close it; the server keeps running, also after a restart.
 
@@ -190,9 +209,15 @@ Type `exit` and press **Enter** in the black window. You can close it; the serve
 2. A small panel appears at the bottom right. Click the **chain** button (**Upload and copy link**).
 3. When it says **Link copied**, paste the link anywhere with **Ctrl+V**.
 
+<img src="../docs/pictures/panel.png" width="380" alt="The panel after a screenshot, with the chain button marked">
+
 To take a file back: open **Captures**, click the file with the **right mouse button** and choose **Remove from server**. The link stops working at once.
 
-The switches under **What may be uploaded** decide what gets a link button. **Upload every screenshot** and **Upload every recording** send everything without asking; leave them off unless you really want that.
+![The menu of a file in Captures, with Remove from server marked](../docs/pictures/remove.png)
+
+The switches under **What may be uploaded** decide what gets a link button. 
+> [!CAUTION]
+> **Upload every screenshot** and **Upload every recording** send everything without asking. Leave them off unless you really want that.
 
 ## If something does not work
 
@@ -229,7 +254,8 @@ Connect as in step 2 and enter `cd /opt/shutter` first.
 | delete files by themselves after 30 days | `echo "SHUTTER_KEEP_DAYS=30" \| sudo tee -a .env`, then switch it on again |
 | allow no videos | `echo "SHUTTER_VIDEOS=off" \| sudo tee -a .env`, then switch it on again |
 
-To remove everything, **with all uploaded files**:
+<details>
+<summary>Remove everything, with all uploaded files</summary>
 
 ```
 cd /opt/shutter
@@ -239,3 +265,5 @@ sudo rm -r /opt/shutter
 ```
 
 Then delete the DNS record from step 1.
+
+</details>
