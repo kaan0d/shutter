@@ -43,7 +43,70 @@ fn lines(engine: &OcrEngine, page: &GrayImage) -> windows::core::Result<Vec<Stri
     let (width, height) = (page.width() as i32, page.height() as i32);
     let bmp = SoftwareBitmap::CreateCopyFromBuffer(&w.DetachBuffer()?, BitmapPixelFormat::Gray8, width, height)?;
     let found = engine.RecognizeAsync(&bmp)?.join()?;
-    found.Lines()?.into_iter().map(|l| Ok(l.Text()?.to_string())).collect()
+    let mut pieces = Vec::new();
+    for l in found.Lines()? {
+        let mut p = Piece { text: l.Text()?.to_string(), left: f32::MAX, top: f32::MAX, right: 0.0, bottom: 0.0 };
+        for w in l.Words()? {
+            let r = w.BoundingRect()?;
+            (p.left, p.top) = (p.left.min(r.X), p.top.min(r.Y));
+            (p.right, p.bottom) = (p.right.max(r.X + r.Width), p.bottom.max(r.Y + r.Height));
+        }
+        pieces.push(p);
+    }
+    Ok(in_rows(pieces))
+}
+
+/// What the engine calls a line. In a table that is one cell.
+struct Piece {
+    text: String,
+    left: f32,
+    top: f32,
+    right: f32,
+    bottom: f32,
+}
+
+impl Piece {
+    fn height(&self) -> f32 {
+        self.bottom - self.top
+    }
+
+    fn beside(&self, o: &Piece) -> bool {
+        let apart = (self.top + self.bottom - o.top - o.bottom).abs() / 2.0;
+        apart < self.height().max(o.height()) / 2.0 && (self.right <= o.left || o.right <= self.left)
+    }
+}
+
+/// More words than this side by side are text in columns, not the cells of a table.
+const CELL_WORDS: usize = 5;
+
+/// The engine reads a table column by column. This puts the cells of a row on one line, with a
+/// tab between them, so a table can be pasted into a spreadsheet. Text in columns stays as read.
+fn in_rows(pieces: Vec<Piece>) -> Vec<String> {
+    let mut rows: Vec<Vec<&Piece>> = Vec::new();
+    let mut sorted: Vec<&Piece> = pieces.iter().collect();
+    sorted.sort_by(|a, b| (a.top + a.bottom).total_cmp(&(b.top + b.bottom)));
+    for p in sorted {
+        match rows.last_mut() {
+            Some(row) if row.iter().all(|o| o.beside(p)) => row.push(p),
+            _ => rows.push(vec![p]),
+        }
+    }
+    let longest = |row: &Vec<&Piece>| row.iter().map(|p| p.text.split_whitespace().count()).max().unwrap_or(0);
+    let shared: Vec<usize> = rows.iter().filter(|r| r.len() > 1).map(longest).collect();
+    if shared.iter().sum::<usize>() > CELL_WORDS * shared.len() {
+        return pieces.into_iter().map(|p| p.text).collect();
+    }
+    rows.iter_mut()
+        .map(|row| {
+            row.sort_by(|a, b| a.left.total_cmp(&b.left));
+            let mut line = row[0].text.clone();
+            for w in row.windows(2) {
+                line.push(if w[1].left - w[0].right > w[0].height().max(w[1].height()) { '\t' } else { ' ' });
+                line.push_str(&w[1].text);
+            }
+            line
+        })
+        .collect()
 }
 
 /// Cuts a long page into parts of at most `max` rows, at an empty row when there is one near.
@@ -77,6 +140,30 @@ mod tests {
         assert!(b.iter().all(|p| p.1 <= 100));
         assert!(b[1..].iter().all(|p| p.0 % 20 >= 15), "{b:?}");
         assert_eq!(bands(&img, 250), [(0, 250)]);
+    }
+
+    /// Columns of text, 20 high per line, as the engine gives them: one column after the other.
+    fn columns(cols: &[(f32, &[&str])]) -> Vec<Piece> {
+        let piece = |x: f32, i: usize, t: &str| Piece {
+            text: t.into(),
+            left: x,
+            top: i as f32 * 20.0 + (i % 2) as f32, // letters without a tail end a little higher
+            right: x + t.len() as f32 * 7.0,
+            bottom: i as f32 * 20.0 + 13.0,
+        };
+        cols.iter().flat_map(|(x, c)| c.iter().enumerate().map(move |(i, t)| piece(*x, i, t))).collect()
+    }
+
+    #[test]
+    fn table_cells_come_in_rows_and_text_columns_stay() {
+        let t = columns(&[(0.0, &["Name", "a.pdf", "b.jpg"]), (100.0, &["Size", "1 MB", "8 KB"])]);
+        assert_eq!(in_rows(t), ["Name\tSize", "a.pdf\t1 MB", "b.jpg\t8 KB"]);
+        let near = columns(&[(0.0, &["GPU"]), (26.0, &["0%"])]);
+        assert_eq!(in_rows(near), ["GPU 0%"]);
+        let left: &[&str] = &["the first column goes on here", "and ends on this second line"];
+        let right: &[&str] = &["while the other column starts", "and has its own second line"];
+        assert_eq!(in_rows(columns(&[(0.0, left), (400.0, right)])), [left, right].concat());
+        assert!(in_rows(Vec::new()).is_empty());
     }
 
     /// Skipped on a computer without an OCR language.
