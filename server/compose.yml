@@ -15,6 +15,7 @@ services:
     ports:
       # only this computer reaches it; the web server in front adds HTTPS
       - "127.0.0.1:${PORT:-8090}:8080"
+    mem_limit: 256m
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

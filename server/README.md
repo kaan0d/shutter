@@ -6,7 +6,7 @@ Keeps the screenshots and recordings that Shutter sends and answers with a link.
 
 - **Links:** 12 random letters and digits, so they cannot be guessed. There is no list of files. Anyone who has a link can open it.
 - **Files:** PNG, JPG, GIF, WebP, MP4 and WebM, recognized by their content, not by their name.
-- **Limits:** size of one file, size of everything together, and optional deletion after some days.
+- **Limits:** size of one file, size of everything together, and optional deletion after some days. Uploads stop while the disk has less than 1 GB free.
 - **Container:** runs without root rights and with a read-only system; it can only write to `data/`.
 
 ## Setup
@@ -118,4 +118,4 @@ curl -X DELETE -H "Authorization: Bearer KEY" https://ss.example.com/k7Qm2xVb9Ta
 
 - One key for everyone who uploads; there are no separate users.
 - Browsers may keep a deleted file for up to an hour.
-- Deleting a capture on the computer does not delete it on the server. Use "Remove from server" in Shutter first.
+- Deleting a file in Explorer does not delete it on the server; deleting it in Shutter asks about both.

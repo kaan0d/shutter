@@ -6,6 +6,7 @@ RUN cargo build --release --locked
 
 FROM scratch
 COPY --from=build /src/target/release/shutter-server /shutter-server
+ENV SHUTTER_LISTEN=0.0.0.0:8080
 USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/shutter-server"]

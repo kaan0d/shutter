@@ -18,6 +18,8 @@ use tower_http::services::ServeFile;
 const NAME_LEN: usize = 12;
 const LETTERS: &[u8; 62] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 const TYPES: [&str; 6] = ["png", "jpg", "gif", "webp", "mp4", "webm"];
+/// Uploads stop when the disk has less free space than this: other programs need it too.
+const SPARE: u64 = 1 << 30;
 /// Uploads that never finished are removed after this.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -144,7 +146,8 @@ async fn store(c: &Config, mut form: Multipart) -> Result<String, (StatusCode, S
             None => return Err((StatusCode::BAD_REQUEST, "no field named file".into())),
         }
     };
-    let room = c.max_total.saturating_sub(used(&c.data));
+    let free = fs4::available_space(&c.data).map_err(disk)?.saturating_sub(SPARE);
+    let room = c.max_total.saturating_sub(used(&c.data)).min(free);
     let name = random_name().map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     let part = Part(c.data.join(format!("{name}.part")));
     let mut out = tokio::fs::File::create(&part.0).await.map_err(disk)?;
@@ -214,6 +217,18 @@ fn clean(c: &Config, now: SystemTime) {
     }
 }
 
+/// Takes the folder over, but never one with other files: names that look like ours would be public
+/// and could be cleaned away.
+fn claim(dir: &Path) -> Result<(), String> {
+    let mark = dir.join(".shutter-server");
+    let foreign = |n: &str| !valid(n) && !n.ends_with(".part");
+    let files = std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
+    if !mark.exists() && files.flatten().any(|f| foreign(&f.file_name().to_string_lossy())) {
+        return Err(format!("{} has other files in it, use an empty folder", dir.display()));
+    }
+    std::fs::write(&mark, "").map_err(|e| format!("cannot write to {}: {e}", dir.display()))
+}
+
 fn app(c: Arc<Config>) -> Router {
     Router::new()
         .route("/", get(|| async { "Shutter server\n" }))
@@ -238,9 +253,7 @@ async fn stop() {
 #[tokio::main]
 async fn main() -> Result<(), String> {
     let c = Arc::new(Config::from_env()?);
-    let test = c.data.join(".write-test");
-    std::fs::write(&test, "").map_err(|e| format!("cannot write to {}: {e}", c.data.display()))?;
-    let _ = std::fs::remove_file(test);
+    claim(&c.data)?;
     let cleaner = c.clone();
     tokio::spawn(async move {
         let mut hour = tokio::time::interval(Duration::from_secs(60 * 60));
@@ -249,7 +262,7 @@ async fn main() -> Result<(), String> {
             clean(&cleaner, SystemTime::now());
         }
     });
-    let listen = std::env::var("SHUTTER_LISTEN").unwrap_or_else(|_| "0.0.0.0:8080".into());
+    let listen = std::env::var("SHUTTER_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let socket = tokio::net::TcpListener::bind(&listen).await.map_err(|e| format!("{listen}: {e}"))?;
     println!("listening on {listen}, links start with {}", c.url);
     axum::serve(socket, app(c)).with_graceful_shutdown(stop()).await.map_err(|e| e.to_string())
@@ -333,6 +346,18 @@ mod tests {
         for path in ["/secret.txt", "/AAAAAAAAAAAA.part", "/AAAAAAAAAAAA.html", "/..%2Fsecret.txt", "/%2e%2e%2f%2e%2e%2fetc%2fpasswd"] {
             assert_eq!(ask(config(d.path()), call("GET", path, KEY)).await.0, StatusCode::NOT_FOUND, "{path}");
         }
+    }
+
+    #[test]
+    fn a_folder_with_other_files_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Screenshot12.png"), "x").unwrap();
+        std::fs::write(d.path().join("holiday photo.png"), "x").unwrap();
+        assert!(claim(d.path()).is_err());
+        std::fs::remove_file(d.path().join("holiday photo.png")).unwrap();
+        claim(d.path()).unwrap();
+        std::fs::write(d.path().join("notes.txt"), "x").unwrap();
+        claim(d.path()).unwrap();
     }
 
     #[test]
