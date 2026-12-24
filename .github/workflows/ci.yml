@@ -82,7 +82,7 @@ jobs:
           time sudo docker compose up -d --build
           # Caddy signs localhost itself, so the certificate is not checked here
           curl -ksS --retry 20 --retry-delay 1 --retry-all-errors --fail https://localhost
-          pic=$GITHUB_WORKSPACE/docs/home.png
+          pic=$GITHUB_WORKSPACE/docs/pictures/home.png
           url=$(curl -ksS --fail -H "Authorization: Bearer $key" -F "file=@$pic" https://localhost/upload | jq -r .url)
           echo "$url"
           curl -ksS --fail "$url" | cmp - "$pic"
@@ -113,9 +113,9 @@ jobs:
           (sleep 40 | server/target/release/shutter-server.exe) &
           curl -sS --retry 20 --retry-delay 1 --retry-all-errors --fail http://127.0.0.1:8090
           key=$(sed -n 's/^SHUTTER_KEY=//p' "$LOCALAPPDATA/shutter-server/settings.txt" | tr -d '\r')
-          url=$(curl -sS --fail -H "Authorization: Bearer $key" -F "file=@docs/home.png" http://127.0.0.1:8090/upload | jq -r .url)
+          url=$(curl -sS --fail -H "Authorization: Bearer $key" -F "file=@docs/pictures/home.png" http://127.0.0.1:8090/upload | jq -r .url)
           echo "$url"
-          curl -sS --fail "$url" | cmp - docs/home.png
+          curl -sS --fail "$url" | cmp - docs/pictures/home.png
           curl -sS --fail -X DELETE -H "Authorization: Bearer $key" "$url"
           test "$(curl -s -o /dev/null -w '%{http_code}' "$url")" = 404
           taskkill //F //IM shutter-server.exe
