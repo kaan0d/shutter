@@ -106,8 +106,8 @@ export function library(video) {
     side.replaceChildren(h('div', { class: 'thumb' }, media), h('h2', null, it.name),
       h('div', { class: 'main-acts' },
         canEdit(it) ? btn({ label: t('act.edit'), icon: 'pen', kind: 'primary', onclick: () => act.edit(it) }) : btn({ label: t('act.play'), icon: 'play', kind: 'primary', onclick: () => act.open(it) }),
-        btn({ label: t('act.copy'), icon: 'copy', onclick: () => act.copy(it) })),
-      h('div', { class: 'side-acts' }, canEdit(it) && small('ocr', 'act.text', act.text), canTrim(it) && small('cut', 'act.trim', act.trim), canLink(it) && small('link', it.link ? 'act.copy_link' : 'act.link', act.link), small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
+        canTrim(it) ? btn({ label: t('act.trim'), icon: 'cut', onclick: () => act.trim(it) }) : btn({ label: t('act.copy'), icon: 'copy', onclick: () => act.copy(it) })),
+      h('div', { class: 'side-acts' }, canEdit(it) && small('ocr', 'act.text', act.text), canTrim(it) && small('copy', 'act.copy', act.copy), canLink(it) && small('link', it.link ? 'act.copy_link' : 'act.link', act.link), small('save', 'act.save_as', act.save), small('share', 'act.share', act.share), small('folder', 'act.reveal', act.reveal), small('rename', 'act.rename', rename, 'F2'), small('trash', 'act.delete', (i) => act.remove([i]), 'Delete')),
       facts);
   }
   async function rename(it) {

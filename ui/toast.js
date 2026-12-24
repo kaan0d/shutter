@@ -34,7 +34,7 @@ function panel() {
     h('button', { type: 'button', class: 'view', 'aria-label': t('act.open'), title: t('act.open'), onclick: run('open_path') }, media),
     h('div', { class: 'acts' },
       d.video ? btn({ label: t('act.play'), icon: 'play', kind: 'primary wide', onclick: run('open_path') }) : btn({ label: t('act.edit'), icon: 'pen', kind: 'primary wide', onclick: run('open_editor') }),
-      act('copy', 'act.copy', 'copy_path', d.video ? 'done.copied_file' : 'done.copied'), !d.video && act('ocr', 'act.text', 'copy_text', 'done.text'), d.link && act('link', 'act.link', 'upload_path', 'done.link'), act('save', 'act.save_as', 'save_as', 'done.saved'), act('share', 'act.share', 'share_path'), act('folder', 'act.reveal', 'reveal'), act('trash', 'act.delete', 'delete_path')));
+      act('copy', 'act.copy', 'copy_path', d.video ? 'done.copied_file' : 'done.copied'), d.video ? !/\.gif$/i.test(d.path) && act('cut', 'act.trim', 'open_editor') : act('ocr', 'act.text', 'copy_text', 'done.text'), d.link && act('link', 'act.link', 'upload_path', 'done.link'), act('save', 'act.save_as', 'save_as', 'done.saved'), act('share', 'act.share', 'share_path'), act('folder', 'act.reveal', 'reveal'), act('trash', 'act.delete', 'delete_path')));
   if (d.link && d.auto) run('upload_path', 'done.link')();
   return card;
 }

@@ -101,6 +101,7 @@ const ICONS = {
   number: '<circle cx="12" cy="12" r="9"/><path d="M10.500 9.500 12.500 8v8"/>',
   undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.700L3 13"/>',
   redo: '<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.700L21 13"/>',
+  back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   minus: '<path d="M5 12h14"/>',
   plus: '<path d="M5 12h14M12 5v14"/>',
   spin: '<path d="M21 12a9 9 0 1 1-6.200-8.600"/>',
@@ -251,7 +252,7 @@ export function setup() {
 }
 
 /* ---- state shared by the pages ---- */
-export const app = { cfg: null, lib: null, error: null, go: null, edit: null, update: { step: '' }, onUpdate: null };
+export const app = { cfg: null, lib: null, error: null, go: null, back: null, edit: null, update: { step: '' }, onUpdate: null };
 /* Changes settings right away. Returns false (and says why) when the app refuses. */
 export async function save(patch) {
   try {

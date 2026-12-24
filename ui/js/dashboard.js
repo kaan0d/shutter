@@ -1,6 +1,6 @@
 /* First page: start a capture, see the latest files. */
 import { app, btn, choice, empty, ext, h, icon, keys, loading, number, save, select, size, t, toggle, when } from './core.js';
-import { act, canEdit, fileKey, fileMenu, pixels, thumb } from './files.js';
+import { act, canEdit, canTrim, fileKey, fileMenu, pixels, thumb } from './files.js';
 
 const KINDS = [['region', 'region'], ['window', 'window'], ['monitor', 'monitor'], ['full', 'full'], ['scroll', 'scroll'], ['text', 'ocr']];
 
@@ -34,6 +34,7 @@ const notice = () => h('div', { class: 'notice', role: 'alert' }, icon('alert'),
 
 function actions() {
   const s = app.cfg.settings;
+  const tile = (ic, label, props) => h('button', { type: 'button', class: 'mode', ...props }, icon(ic), h('span', { class: 'ell' }, label));
   const start = (video, label, key) => h('button', { type: 'button', class: `start${video ? '' : ' main'}`, onclick: () => app.start(video) }, video ? h('i', { class: 'ring' }) : icon('region'), h('span', null, label), key && keys(key));
   const modes = (video) => choice(
     KINDS.filter(([k]) => !video || !['scroll', 'text'].includes(k)).map(([k, ic]) => [k, t(`mode.${k}`), ic]),
@@ -41,19 +42,19 @@ function actions() {
     (v) => save({ [video ? 'video_mode' : 'shot_mode']: v }),
     { cls: 'modes', item: 'mode', label: t(video ? 'home.video_source' : 'home.shot_source') },
   );
-  const quick = (key, ic, label) => {
-    const b = btn({ icon: ic, tip: label, kind: 'small', 'aria-pressed': String(s[key]), onclick: async () => {
+  const part = (key, ic, label, tip) => {
+    const b = tile(ic, label, { 'data-tip': tip, 'aria-pressed': String(s[key]), onclick: async () => {
       const on = !app.cfg.settings[key];
       if (await save({ [key]: on })) b.setAttribute('aria-pressed', on);
     } });
     return b;
   };
-  const open = btn({ label: t('home.more'), kind: 'small ghost', onclick: () => app.go('settings', 'recording') });
   return h('div', { class: 'actions' },
     h('div', { class: 'action' }, start(false, t('home.shot'), s.shot_key), modes(false),
       h('div', { class: 'under' }, h('label', { class: 'row' }, t('set.delay'), select(delays(), s.delay, (v) => save({ delay: Number(v) }))), h('span', { class: 'fill' }), h('label', { class: 'row' }, t('home.copy'), toggle(s.copy_shot, (v) => save({ copy_shot: v }), t('home.copy'))))),
     h('div', { class: 'action' }, start(true, t('home.record'), s.video_key), modes(true),
-      h('div', { class: 'under' }, quick('mic', 'mic', t('rec.mic')), quick('system_audio', 'speaker', t('rec.system')), quick('webcam', 'webcam', t('rec.webcam')), quick('clicks', 'click', t('rec.clicks')), h('span', { class: 'fill' }), open)));
+      h('div', { class: 'under modes parts' }, part('mic', 'mic', t('rec.mic'), t('set.mic_hint')), part('system_audio', 'speaker', t('rec.system'), t('set.system_hint')), part('webcam', 'webcam', t('home.webcam'), t('home.webcam_tip')), part('clicks', 'click', t('home.clicks'), t('home.clicks_tip')),
+        tile('sliders', t('nav.settings'), { 'data-tip': t('home.more'), onclick: () => app.go('settings', 'recording') }))));
 }
 
 function row(it) {
@@ -67,6 +68,6 @@ function row(it) {
     } },
   thumb(it, (i) => { meta.textContent = pixels(i.w, i.h); }),
   h('span', { class: 'name ell' }, it.name), h('span', { class: 'muted' }, ext(it)), meta, h('span', { class: 'muted num' }, size(it.bytes)), h('span', { class: 'muted num ell' }, when(it.time)),
-  h('div', { class: 'acts' }, quick(it.video ? 'play' : 'image', it.video ? 'act.play' : 'act.open', act.open), canEdit(it) && quick('pen', 'act.edit', act.edit), quick('copy', 'act.copy', act.copy), quick('folder', 'act.reveal', act.reveal), quick('trash', 'act.delete', (i) => act.remove([i]))));
+  h('div', { class: 'acts' }, quick(it.video ? 'play' : 'image', it.video ? 'act.play' : 'act.open', act.open), canEdit(it) && quick('pen', 'act.edit', act.edit), canTrim(it) && quick('cut', 'act.trim', act.trim), quick('copy', 'act.copy', act.copy), quick('folder', 'act.reveal', act.reveal), quick('trash', 'act.delete', (i) => act.remove([i]))));
   return el;
 }

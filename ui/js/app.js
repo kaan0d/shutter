@@ -1,6 +1,7 @@
 /* Window frame, navigation, the running recording, and the keys that work everywhere. */
 import { app, btn, duration, h, here, icon, invoke, loadLang, logo, prefs, setup, t, toast } from './core.js';
 import { dashboard } from './dashboard.js';
+import { act } from './files.js';
 import { library } from './library.js';
 import { editor } from './editor.js';
 import { settings } from './settings.js';
@@ -21,6 +22,7 @@ const nav = {};
 
 app.go = (to, arg) => {
   if (!root) return;
+  if (to !== name) app.back = name;
   name = to;
   for (const [id] of PAGES) nav[id].toggleAttribute('aria-current', id === to);
   nav[to].setAttribute('aria-current', 'page');
@@ -105,7 +107,7 @@ function shell() {
   fit();
   shell.unsize?.();
   win.onResized(fit).then((un) => { shell.unsize = un; });
-  const items = PAGES.map(([id, ic], i) => (nav[id] = h('button', { type: 'button', 'data-tip': t(`nav.${id}`), 'data-key': `Ctrl+${i + 1}`, onclick: () => app.go(id) }, icon(ic), t(`nav.${id}`))));
+  const items = PAGES.map(([id, ic], i) => (nav[id] = h('button', { type: 'button', 'aria-label': t(`nav.${id}`), 'data-tip': t(`nav.${id}`), 'data-key': `Ctrl+${i + 1}`, onclick: () => app.go(id) }, icon(ic), h('span', null, t(`nav.${id}`)))));
   root = h('main');
   document.querySelectorAll('body>header,body>.live,body>main').forEach((e) => e.remove());
   document.body.prepend(
@@ -152,7 +154,7 @@ async function boot() {
   const win = here();
   win.listen('changed', () => { reload(); sync(); });
   win.listen('update', (e) => update(e.payload));
-  win.listen('edit', (e) => app.edit(e.payload));
+  win.listen('edit', ({ payload: path }) => (/\.(mp4|webm)$/i.test(path) ? act.trim({ path, time: Date.now() }) : app.edit(path)));
   win.listen('settings', async () => {
     const old = app.cfg.lang;
     app.cfg = await invoke('get_settings');

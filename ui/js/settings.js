@@ -77,7 +77,6 @@ export function settings(first = tab) {
       } }))],
     appearance: () => [
       group(null,
-        set(t('look.theme'), t('look.theme_hint'), h('span', { class: 'soft' }, t('look.dark'))),
         set(t('look.view'), null, choice([['grid', t('lib.grid'), 'grid'], ['list', t('lib.list'), 'list']], prefs.get('view_shots', 'grid'), (v) => { prefs.set('view_shots', v); prefs.set('view_videos', v); }, { label: t('look.view') })),
         set(t('look.hints'), t('look.hints_hint'), toggle(prefs.get('hints') !== '0', (v) => { prefs.set('hints', v ? '1' : '0'); look(); }, t('look.hints'))),
         set(t('look.calm'), t('look.calm_hint'), toggle(prefs.get('calm') === '1', (v) => { prefs.set('calm', v ? '1' : '0'); look(); }, t('look.calm'))))],

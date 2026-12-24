@@ -23,7 +23,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
 - **Sharing:** sends a capture to your own server and copies the link, on a click or by itself. Off by default, with separate switches for screenshots and recordings. The [server](server/README.md) runs in a container on [Linux](server/LINUX.md) or as a program on [Windows](server/WINDOWS.md); other services with a similar upload address work too.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details. Videos can be trimmed.
-- **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo.
+- **Editor:** crop, resize, arrow, line, shapes, freehand, text, highlighter, numbers, blur, pixelate, undo and redo. Back and Cancel leave without saving; changes are never lost without a question.
 - **App:** tray menu, global shortcuts with conflict check, PrintScreen with any held keys except the excluded ones, start with Windows, automatic updates, English and Turkish.
 
 ## Share with your own link

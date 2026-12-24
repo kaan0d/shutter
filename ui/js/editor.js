@@ -11,6 +11,7 @@ const clone = (d) => structuredClone(d);
 
 /* What is being edited; it survives a visit to another page. */
 let file = null, img = null, doc = null, past = [], future = [], saved = '';
+let from = null; // the page the picture was opened from; null is the list of this page
 let tool = 'arrow', color = COLORS[0], marker = COLORS[2], width = 4, zoom = 0; // zoom 0: fit
 const dirty = () => !!doc && JSON.stringify(doc) !== saved;
 
@@ -102,17 +103,18 @@ async function output() {
 export function editor(path) {
   const el = h('section');
   const page = { el, refresh() { if (!doc) blank(); }, key() {} };
-  if (path && path !== file?.path) open(path);
+  if (path && path !== file?.path) open(path, app.back);
   else if (doc) work();
   else blank();
 
-  async function open(p) {
+  async function open(p, origin = null) {
     el.replaceChildren(h('div', { class: 'loading' }, icon('spin')));
     if (dirty() && !(await leave())) return work();
     try {
       const next = app.lib?.items.find((i) => i.path === p) ?? { path: p, name: p.split('\\').pop(), time: Date.now() };
       img = await load(next);
       file = next;
+      from = origin;
       const [w, hgt] = [img.naturalWidth, img.naturalHeight];
       doc = { crop: { x: 0, y: 0, w, h: hgt }, out: { w, h: hgt }, items: [] };
       past = []; future = []; saved = JSON.stringify(doc); zoom = 0;
@@ -125,6 +127,16 @@ export function editor(path) {
   async function leave() {
     const a = await dialog({ title: t('edit.unsaved'), text: file.name, ok: t('edit.save'), extra: t('edit.discard') });
     return a === 'extra' || (a === true && (await write(false)));
+  }
+
+  /* Leaves the picture, back to where it was opened. Asks before changes are lost. */
+  async function close(drop) {
+    page.endText?.();
+    if (dirty() && !(await (drop ? dialog({ title: t('edit.drop'), text: file.name, ok: t('edit.drop_go'), danger: true }) : leave()))) return;
+    file = img = doc = null;
+    page.key = () => {};
+    page.endText = page.update = null;
+    from ? app.go(from) : blank();
   }
 
   function blank() {
@@ -148,8 +160,10 @@ export function editor(path) {
     const redo = btn({ icon: 'redo', tip: t('edit.redo'), key: 'Ctrl+Y', kind: 'ghost', onclick: () => step(future, past) });
     const saveBtn = btn({ label: t('edit.save'), icon: 'save', kind: 'primary', tip: t('edit.save_tip'), key: 'Ctrl+S', onclick: () => write(false, saveBtn) });
     const toolBtns = Object.fromEntries(TOOLS.filter(Boolean).map(([id, ic, k]) => [id, btn({ icon: ic, tip: t(`tool.${id}`), key: k, kind: 'ghost', onclick: () => setTool(id) })]));
-    const bar = h('div', { class: 'ed-bar', role: 'toolbar', 'aria-label': t('edit.tools') }, undo, redo, h('i', { class: 'sep' }), TOOLS.map((x) => (x ? toolBtns[x[0]] : h('i', { class: 'sep' }))), h('span', { class: 'fill' }),
-      btn({ icon: 'copy', tip: t('act.copy'), key: 'Ctrl+C', kind: 'ghost', onclick: () => copy() }), btn({ icon: 'ocr', tip: t('act.text'), kind: 'ghost', onclick: () => copy('copy_text_data', 'done.text') }), btn({ label: t('edit.copy_file'), kind: 'ghost', tip: t('edit.copy_tip'), key: 'Ctrl+Shift+S', onclick: () => write(true) }), saveBtn);
+    const head = h('div', { class: 'ed-head' }, btn({ label: t('edit.back'), icon: 'back', kind: 'ghost', key: 'Escape', tip: t('edit.back'), onclick: () => close() }), h('b', { class: 'ell fill' }, file.name),
+      btn({ label: t('act.copy'), icon: 'copy', tip: t('act.copy'), key: 'Ctrl+C', kind: 'ghost', onclick: () => copy() }), btn({ label: t('mode.text'), icon: 'ocr', tip: t('act.text'), kind: 'ghost', onclick: () => copy('copy_text_data', 'done.text') }), btn({ label: t('edit.copy_file'), kind: 'ghost', tip: t('edit.copy_tip'), key: 'Ctrl+Shift+S', onclick: () => write(true) }), h('i', { class: 'sep' }),
+      btn({ label: t('edit.cancel'), tip: t('edit.cancel_tip'), onclick: () => close(true) }), saveBtn);
+    const bar = h('div', { class: 'ed-bar', role: 'toolbar', 'aria-label': t('edit.tools') }, undo, redo, h('i', { class: 'sep' }), TOOLS.map((x) => (x ? toolBtns[x[0]] : h('i', { class: 'sep' }))));
 
     function setTool(id) {
       endText();
@@ -325,7 +339,7 @@ export function editor(path) {
       stage.scrollLeft += n.left + fx * n.width - x;
       stage.scrollTop += n.top + fy * n.height - y;
     }
-    foot.append(h('span', { class: 'ell' }, file.name), h('span', { class: 'muted num dim' }), h('span', { class: 'fill' }),
+    foot.append(h('span', { class: 'muted num dim' }), h('span', { class: 'fill' }),
       btn({ icon: 'minus', tip: t('edit.zoom_out'), key: 'Ctrl+-', kind: 'small ghost', onclick: () => setZoom(scale() / 1.25) }),
       h('button', { type: 'button', class: 'btn small ghost num zoom', 'data-tip': t('edit.zoom_full'), 'data-key': 'Ctrl+1', onclick: () => setZoom(1) }),
       btn({ icon: 'plus', tip: t('edit.zoom_in'), key: 'Ctrl++', kind: 'small ghost', onclick: () => setZoom(scale() * 1.25) }),
@@ -346,20 +360,20 @@ export function editor(path) {
       if (typing) return;
       const c = e.ctrlKey && !e.altKey;
       const run = c ? { KeyZ: () => (e.shiftKey ? step(future, past) : step(past, future)), KeyY: () => step(future, past), KeyS: () => write(e.shiftKey), KeyC: copy, Digit0: () => setZoom(0), Equal: () => setZoom(scale() * 1.25), NumpadAdd: () => setZoom(scale() * 1.25), Minus: () => setZoom(scale() / 1.25), NumpadSubtract: () => setZoom(scale() / 1.25) }[e.code]
-        : { Delete: removeItem, Backspace: removeItem, Enter: cropping && !e.target.closest('button') && applyCrop, Escape: () => (cropping ? setTool('select') : (picked = -1, options(), draw())) }[e.key];
+        : { Delete: removeItem, Backspace: removeItem, Enter: cropping && !e.target.closest('button') && applyCrop, Escape: () => (cropping ? setTool('select') : picked >= 0 ? (picked = -1, options(), draw()) : close()) }[e.key];
       if (run) { e.preventDefault(); return run(); }
       if (c || e.altKey) return;
       if (e.code === 'Space' && !e.target.closest('button')) { e.preventDefault(); space = true; stage.classList.add('pan'); canvas.style.cursor = ''; return; }
       const next = TOOLS.find((x) => x && x[2] === e.key.toUpperCase());
       if (next) setTool(next[0]);
     };
-    const release = (e) => { if (e.code === 'Space') { space = false; stage.classList.remove('pan'); if (el.isConnected) draw(); } };
+    const release = (e) => { if (e.code === 'Space') { space = false; stage.classList.remove('pan'); if (stage.isConnected) draw(); } };
     addEventListener('keyup', release);
-    const watch = new ResizeObserver(() => { if (el.isConnected) { if (!zoom) draw(); } else { watch.disconnect(); removeEventListener('keyup', release); } });
+    const watch = new ResizeObserver(() => { if (stage.isConnected) { if (!zoom) draw(); } else { watch.disconnect(); removeEventListener('keyup', release); } });
     page.endText = endText;
 
     if (tool === 'crop') tool = 'select';
-    el.replaceChildren(bar, opts, stage, foot);
+    el.replaceChildren(head, bar, opts, stage, foot);
     update();
     watch.observe(stage);
   }
