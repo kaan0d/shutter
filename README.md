@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/kaan0d/shutter/actions/workflows/ci.yml/badge.svg)](https://github.com/kaan0d/shutter/actions/workflows/ci.yml)
 
-Screenshots, screen recordings, offline text recognition and an image editor for Windows, in a 2.2 MB setup file. Tauri 2, Rust and vanilla JS; the capture engine is ffmpeg `gdigrab`.
+Screenshots, screen recordings, offline text recognition and an image editor for Windows, in a 2.2 MB setup file. Tauri 2, Rust and vanilla JS; ffmpeg encodes.
 
 ![Marking up a screenshot in the editor](docs/editor.gif)
 
@@ -19,7 +19,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 
 - **Screenshots:** region, window, monitor, all screens, a scrolling page joined into one picture, or the last area once more. PNG or JPG, optional delay and clipboard copy.
 - **Text (OCR):** drag over text on screen, or pick a saved picture, and the text goes to the clipboard. Runs PP-OCRv6 on Windows ML, offline.
-- **Recording:** region, window, monitor or all screens to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot.
+- **Recording:** region, window, monitor or all screens at up to 60 fps to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot. A recorded window is followed when it moves, and nothing that lies over it gets into the video.
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.
 - **Sharing:** sends a capture to your own server and copies the link, on a click or by itself. Off by default, with separate switches for screenshots and recordings. The [server](server/README.md) runs in a container on [Linux](server/LINUX.md) or as a program on [Windows](server/WINDOWS.md); other services with a similar upload address work too.
 - **Libraries:** captures and recordings as grid or list, with search, filter, sort, multi-select, rename and details. Videos can be trimmed.
@@ -55,13 +55,15 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 | Letters read wrong, 60 drawn test pictures | 0.7% with PP-OCRv6, 8.6% with the OCR of Windows |
 | Pictures read without any mistake | 52 of 60 with PP-OCRv6 |
 | Time to read a small area | about 0.4 s |
+| Different pictures in a 60 fps recording, 2560 × 1440 screen or window | 60 a second (42 with `gdigrab` at 1280 × 720) |
 | Setup file | 2.2 MB, CI fails above 5 MB |
 
 CI runs the tests with real ffmpeg captures (without sound, the machine has no audio device), then installs the setup on a clean Windows machine, starts the app and quits it. On Linux it installs the server with Docker as its guide says and uploads a picture over HTTPS. `cargo test measure_ocr -- --ignored --nocapture` in `src-tauri` repeats the text measurement.
 
 ## Limits
 
-- Recording a window records the area the window had at the start; it does not follow the window.
+- A window is recorded by itself, so menus and dialogs that open as windows of their own are missing. With the webcam or click rings on, the area of the window is recorded instead and does not follow it.
+- An area on several screens is read the old way and reaches about 25 pictures a second.
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
@@ -73,7 +75,7 @@ CI runs the tests with real ffmpeg captures (without sound, the machine has no a
 ## Layout
 
 ```
-src-tauri/src/   capture.rs (ffmpeg, settings), audio.rs (WASAPI), scroll.rs, ocr.rs, ppocr.rs, win.rs,
+src-tauri/src/   capture.rs (ffmpeg, settings), grab.rs (windows, screens), audio.rs (WASAPI), scroll.rs, ocr.rs, ppocr.rs, win.rs,
                  setup.rs (install, remove), update.rs, upload.rs (links),
                  library.rs (file commands), ui.rs (windows), i18n.rs, main.rs (tray, shortcuts)
 server/          the optional upload server (axum) and its guides for Linux and Windows

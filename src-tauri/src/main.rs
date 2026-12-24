@@ -2,6 +2,7 @@
 
 mod audio;
 mod capture;
+mod grab;
 mod i18n;
 mod library;
 mod ocr;

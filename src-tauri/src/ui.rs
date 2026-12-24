@@ -343,12 +343,12 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
         close_toasts(&app);
         // a screen may be gone since then
         if let Some(r) = same.and_then(|r| capture::cut_rect(r, desktop(&app)?)) {
-            return go(&app, mode, &kind, r);
+            return go(&app, mode, &kind, r, None);
         }
         let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
         if kind == "full" || (kind == "monitor" && one_screen) {
             match desktop(&app).and_then(|d| fit(mode)(d, d)) {
-                Some(d) => go(&app, mode, &kind, d),
+                Some(d) => go(&app, mode, &kind, d, None),
                 None => {
                     abort_select(&app);
                     fail(&app, &t("err.screen"));
@@ -370,7 +370,7 @@ fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
 }
 
 /// The choice is made and nothing of ours is on screen any more: wait, then capture `rect`.
-fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect) {
+fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>) {
     if mode == Mode::Shot && ["region", "window", "monitor"].contains(&kind) {
         state(app).inner.lock().unwrap().last = Some(rect);
     }
@@ -383,7 +383,7 @@ fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect) {
     match mode {
         Mode::Shot if kind == "text" => take_text(app, rect),
         Mode::Shot => take_shot(app, rect, kind == "scroll"),
-        Mode::Video => start_recording(app, rect),
+        Mode::Video => start_recording(app, rect, window),
     }
 }
 
@@ -561,7 +561,7 @@ pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
     };
     let rect = rect.ok_or_else(|| t("err.small"))?;
     close_pickers(&app);
-    std::thread::spawn(move || go(&app, mode, &pick.kind, rect));
+    std::thread::spawn(move || go(&app, mode, &pick.kind, rect, pick.window));
     Ok(())
 }
 
@@ -582,7 +582,13 @@ fn shot_path(s: &Settings) -> PathBuf {
 /// A screenshot of the area being recorded. The bar tells about it: a panel could get into the
 /// video.
 fn snap(app: &AppHandle) -> Result<(), String> {
-    let Some(rect) = state(app).inner.lock().unwrap().rec.as_ref().map(|a| a.rec.rect()) else { return Ok(()) };
+    let Some((rect, window)) = state(app).inner.lock().unwrap().rec.as_ref().map(|a| (a.rec.rect(), a.rec.window())) else {
+        return Ok(());
+    };
+    let rect = match window {
+        None => rect,
+        Some(id) => win::rect(id).and_then(|r| capture::cut_rect(r, desktop(app)?)).ok_or_else(|| t("err.capture"))?,
+    };
     let s = settings(app);
     let out = shot_path(&s);
     capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)?;
@@ -645,8 +651,10 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
     }
 }
 
-fn start_recording(app: &AppHandle, rect: Rect) {
+fn start_recording(app: &AppHandle, rect: Rect, window: Option<isize>) {
     let mut s = settings(app);
+    // it may have been moved while the delay ran
+    let rect = window.and_then(|id| capture::fit_rect(win::rect(id)?, desktop(app)?)).unwrap_or(rect);
     let screen = screen_of(app, rect);
     let scale = screen.map_or(1.0, |m| m.scale_factor());
     if s.webcam && !show_webcam(app, rect, scale) {
@@ -659,7 +667,9 @@ fn start_recording(app: &AppHandle, rect: Rect) {
         let a = capture::unique_stem(&dir, &s.video_name, &s.video_format);
         if dir.join(format!("{a}.mp4")).exists() { capture::unique_stem(&dir, &s.video_name, "mp4") } else { a }
     };
-    let rec = match capture::start(&capture::ffmpeg_exe(), rect, &s, &dir, &stem) {
+    // the webcam and the rings are windows of ours: only a recording of the screen has them
+    let window = window.filter(|_| !s.webcam && !s.clicks);
+    let rec = match capture::start(&capture::ffmpeg_exe(), rect, window, &s, &dir, &stem) {
         Ok(r) => r,
         Err(e) => {
             state(app).inner.lock().unwrap().selecting = None;
@@ -668,7 +678,7 @@ fn start_recording(app: &AppHandle, rect: Rect) {
             return fail(app, &e);
         }
     };
-    let clicks = s.clicks;
+    let (clicks, window) = (s.clicks, rec.window());
     {
         let st = state(app);
         let mut g = st.inner.lock().unwrap();
@@ -676,7 +686,7 @@ fn start_recording(app: &AppHandle, rect: Rect) {
         g.rec = Some(Active { rec, settings: s });
     }
     // nothing records without its indicator
-    if let Err(e) = show_indicators(app, rect, scale) {
+    if let Err(e) = show_indicators(app, rect, scale, window) {
         cancel(app);
         return fail(app, &e.to_string());
     }
@@ -747,11 +757,14 @@ fn show_clicks(app: AppHandle, rect: Rect, scale: f64) {
     });
 }
 
-fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()> {
+fn show_indicators(app: &AppHandle, rect: Rect, scale: f64, window: Option<isize>) -> tauri::Result<()> {
     let frame = overlay_window(app, FRAME, "capture-frame.html")?;
     overlay(&frame);
     let _ = frame.set_ignore_cursor_events(true); // before `place`: it hides the window
     place(&frame, capture::frame_window(rect), false);
+    if let Some(id) = window {
+        follow(app.clone(), frame, id, rect);
+    }
 
     let size = ((BAR_SIZE.0 * scale).round() as u32, (BAR_SIZE.1 * scale).round() as u32);
     let work = screen_of(app, rect).map_or(rect, |m| {
@@ -762,7 +775,7 @@ fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()>
     let bar = overlay_window(app, BAR, "capture-bar.html")?;
     overlay(&bar);
     let at = Rect { x, y, w: size.0, h: size.1 };
-    if !settings(app).show_bar {
+    if window.is_none() && !settings(app).show_bar {
         hide_from_capture(&bar, capture::bar_in_area(at, rect));
         let b = bar.clone();
         bar.on_window_event(move |ev| {
@@ -773,6 +786,28 @@ fn show_indicators(app: &AppHandle, rect: Rect, scale: f64) -> tauri::Result<()>
     }
     place(&bar, at, false);
     Ok(())
+}
+
+/// Keeps the red frame around a recorded window; it goes away while the window is minimized.
+fn follow(app: AppHandle, frame: WebviewWindow, id: isize, mut last: Rect) {
+    std::thread::spawn(move || {
+        let mut shown = true;
+        while state(&app).is_recording() {
+            std::thread::sleep(Duration::from_millis(16));
+            let there = win::is_open(id);
+            match win::rect(id).filter(|_| there) {
+                Some(r) if r != last || !shown => {
+                    place(&frame, capture::frame_window(r), false);
+                    (last, shown) = (r, true);
+                }
+                None if shown => {
+                    let _ = frame.hide();
+                    shown = false;
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 fn hide_indicators(app: &AppHandle) {
@@ -787,6 +822,8 @@ fn hide_indicators(app: &AppHandle) {
 enum Why {
     Limit,
     Disk,
+    /// The recorded window was closed.
+    Closed,
 }
 
 /// Ends the recording when ffmpeg stops by itself (time or size limit) or the disk runs low.
@@ -799,7 +836,9 @@ fn watch(app: AppHandle, dir: PathBuf) {
                 let st = state(&app);
                 let mut g = st.inner.lock().unwrap();
                 let Some(a) = g.rec.as_mut() else { return };
-                if a.rec.has_ended() || a.rec.size() >= capture::MAX_BYTES {
+                if a.rec.window().is_some_and(|id| !crate::grab::exists(id)) {
+                    Some(Why::Closed)
+                } else if a.rec.has_ended() || a.rec.size() >= capture::MAX_BYTES {
                     Some(Why::Limit)
                 } else if last_disk.elapsed() >= Duration::from_secs(1) {
                     last_disk = Instant::now();
@@ -840,6 +879,7 @@ fn finish(app: &AppHandle, why: Option<Why>) {
                 None => "toast.video",
                 Some(Why::Limit) => "toast.video_limit",
                 Some(Why::Disk) => "toast.video_disk",
+                Some(Why::Closed) => "toast.video_closed",
             });
             if let Some(n) = note {
                 toast(app, "err", &title, &n, None); // the file is there, but not as asked for

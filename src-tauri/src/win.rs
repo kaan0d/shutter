@@ -50,6 +50,12 @@ pub fn rect(id: isize) -> Option<Rect> {
     Some(Rect { x: r.left, y: r.top, w: (r.right - r.left).max(0) as u32, h: (r.bottom - r.top).max(0) as u32 })
 }
 
+/// On screen, not minimized.
+pub fn is_open(id: isize) -> bool {
+    // SAFETY: only asks about the handle.
+    unsafe { IsWindowVisible(handle(id)).as_bool() && !IsIconic(handle(id)).as_bool() }
+}
+
 pub fn activate(id: isize) {
     // SAFETY: a dead handle only gives an error.
     unsafe {

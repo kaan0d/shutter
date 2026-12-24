@@ -38,7 +38,7 @@ const app = `window.__TAURI__ = (() => {
   return { core: { invoke: async (c) => structuredClone(answers[c] ?? null), convertFileSrc: (p) => '/art/' + p }, event: { listen: off, emit: off }, webviewWindow: { getCurrentWebviewWindow: () => win }, window: { getCurrentWindow: () => win } };
 })();`;
 
-const port = 9455, edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'art-'))}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+const port = 9455, edge = spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${mkdtempSync(join(tmpdir(), 'art-'))}`, '--no-first-run', '--inprivate', '--disable-sync', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
 process.on('exit', () => edge.kill());
 let page;
 for (let i = 0; !page && i < 50; i++) { await sleep(200); page = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.json()).then((l) => l.find((x) => x.type === 'page'), () => null); }

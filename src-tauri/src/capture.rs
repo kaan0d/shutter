@@ -1,4 +1,4 @@
-//! Capture core: ffmpeg's gdigrab writes an H.264 MP4 or one PNG of a screen area.
+//! Capture core: ffmpeg writes an H.264 MP4 of a window or a screen area, or one picture (gdigrab).
 //! Pure parts (rectangles, DPI, arguments) are tested; `start` and `shot` spawn ffmpeg.
 //! The windows around it (picker, control bar, red frame) are in `ui.rs`.
 
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::{self, Audio};
+use crate::grab::{self, Feed, Screen};
 use crate::i18n::{t, tx};
 
 /// Where ffmpeg is in the program folder.
@@ -29,6 +30,8 @@ pub const MIN_FREE: u64 = 1 << 30;
 pub const MAX_BYTES: u64 = 2 << 30;
 /// How long `q` gets to finish the file before ffmpeg is killed.
 const STOP_WAIT: Duration = Duration::from_secs(20);
+/// A way to record that shows no picture in this time does not work here.
+const FIRST_WAIT: Duration = Duration::from_secs(4);
 /// Red frame: gap between the recorded area and the frame, and the frame's thickness (physical
 /// pixels). The gap keeps the frame out of the picture.
 pub const FRAME_GAP: u32 = 3;
@@ -589,17 +592,44 @@ pub fn video_size(r: Rect, max_height: u16) -> (u32, u32) {
     (even_down((u64::from(r.w) * u64::from(max) / u64::from(r.h)) as u32).max(2), max)
 }
 
+/// Where a recording takes its pictures from.
+pub enum Input {
+    /// One window, wherever it is and whatever lies over it.
+    Window(isize),
+    /// An area of one screen, as Windows duplicates it.
+    Screen(Screen),
+    /// Any area, read the old way: slower, but it works everywhere.
+    Gdi,
+}
+
+/// The area `r` of a screen as an ffmpeg filter. It prints the clock time of the first picture.
+fn screen_filter(r: Rect, on: &Screen, s: &Settings) -> String {
+    let (x, y) = (r.x - on.corner.0, r.y - on.corner.1);
+    format!(
+        "ddagrab=output_idx={}:framerate={}:draw_mouse={}:offset_x={x}:offset_y={y}:video_size={}x{},hwdownload,format=bgra,\
+         setpts=PTS+0*if(eq(N\\,0)\\,print(time(0))\\,0)",
+        on.number, s.fps, u8::from(s.cursor), r.w, r.h
+    )
+}
+
 /// ffmpeg arguments (without the program name) for recording `r` into `out`. `secs` is the time
 /// left until the limit. There is no sound in it, see `audio.rs`.
-pub fn build_args(r: Rect, s: &Settings, secs: u64, out: &Path) -> Vec<OsString> {
+pub fn build_args(r: Rect, input: &Input, s: &Settings, secs: u64, out: &Path) -> Vec<OsString> {
     let s = s.clone().normalized();
-    let mut a = input_args(r, Some(s.fps), s.cursor);
+    let mut a = match input {
+        Input::Gdi => input_args(r, Some(s.fps), s.cursor),
+        // pictures come when there is a new one: their time is the time they arrive
+        Input::Window(_) => {
+            let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgr0"].map(OsString::from).into();
+            a.extend(["-video_size".into(), format!("{}x{}", r.w, r.h).into()]);
+            a.extend(["-framerate", "1000", "-use_wallclock_as_timestamps", "1", "-i", "pipe:0", "-r"].map(OsString::from));
+            a.push(s.fps.to_string().into());
+            a
+        }
+        Input::Screen(_) => ["-hide_banner", "-loglevel", "error", "-y"].map(OsString::from).into(),
+    };
     // the summary of the input carries the time of the first picture
     a.splice(1..3, ["-nostats", "-loglevel", "info"].map(OsString::from));
-    a.push("-an".into());
-    // output side: the safety limits end the file cleanly on their own
-    a.extend(["-t".into(), secs.to_string().into()]);
-    a.extend(["-fs".into(), MAX_BYTES.to_string().into()]);
     let (w, h) = video_size(r, s.max_height);
     let mut filters = Vec::new();
     if (w, h) != (r.w, r.h) {
@@ -608,9 +638,16 @@ pub fn build_args(r: Rect, s: &Settings, secs: u64, out: &Path) -> Vec<OsString>
     if w < MIN_VIDEO || h < MIN_VIDEO {
         filters.push(format!("pad={}:{}:-1:-1", w.max(MIN_VIDEO), h.max(MIN_VIDEO)));
     }
-    if !filters.is_empty() {
+    if let Input::Screen(on) = input {
+        filters.insert(0, screen_filter(r, on, &s));
+        a.extend(["-filter_complex".into(), filters.join(",").into()]);
+    } else if !filters.is_empty() {
         a.extend(["-vf".into(), filters.join(",").into()]);
     }
+    a.push("-an".into());
+    // output side: the safety limits end the file cleanly on their own
+    a.extend(["-t".into(), secs.to_string().into()]);
+    a.extend(["-fs".into(), MAX_BYTES.to_string().into()]);
     a.extend(["-c:v", "libopenh264", "-b:v"].map(OsString::from));
     a.push(format!("{}k", bitrate_bps(w, h, s.fps, &s.video_quality) / 1000).into());
     a.extend(["-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "+faststart"].map(OsString::from));
@@ -720,8 +757,12 @@ fn sound_args(video: &Path, sound: &Path, skip: f64, out: &Path) -> Vec<OsString
     a
 }
 
-/// The clock time of the first picture, from the line ffmpeg prints about a screen input.
+/// The clock time of the first picture, from the line ffmpeg prints about a live input or the one
+/// that `screen_filter` prints.
 fn first_frame(line: &str) -> Option<f64> {
+    if let Some(l) = line.strip_prefix("[Eval @ ") {
+        return l.split("] ").nth(1)?.trim().parse().ok();
+    }
     line.split("Duration: N/A, start: ").nth(1)?.split(',').next()?.trim().parse().ok()
 }
 
@@ -729,6 +770,8 @@ fn first_frame(line: &str) -> Option<f64> {
 struct Segment {
     child: Child,
     stdin: Option<ChildStdin>,
+    /// Holds the input instead of `stdin` when a window is recorded.
+    feed: Option<Feed>,
     started: Instant,
     part: PathBuf,
     tail: Arc<Mutex<Vec<String>>>,
@@ -742,6 +785,7 @@ impl Segment {
     fn start(
         ffmpeg: &Path,
         r: Rect,
+        input: &Input,
         s: &Settings,
         secs: u64,
         muted: &Arc<AtomicBool>,
@@ -752,9 +796,16 @@ impl Segment {
         } else {
             None
         };
+        let (stdin, feed) = match input {
+            Input::Window(id) => {
+                let (read, write) = grab::pipe((r.w, r.h)).map_err(|e| e.to_string())?;
+                (Stdio::from(read), Some(Feed::start(*id, (r.w, r.h), s.clone().normalized().fps, s.cursor, write)))
+            }
+            _ => (Stdio::piped(), None),
+        };
         let mut child = ffmpeg_cmd(ffmpeg)
-            .args(build_args(r, s, secs, &part))
-            .stdin(Stdio::piped())
+            .args(build_args(r, input, s, secs, &part))
+            .stdin(stdin)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
@@ -779,12 +830,24 @@ impl Segment {
             });
         }
         let stdin = child.stdin.take();
-        Ok(Segment { child, stdin, started: Instant::now(), part, tail, done: false, audio, first })
+        let mut seg = Segment { child, stdin, feed, started: Instant::now(), part, tail, done: false, audio, first };
+        // the fast ways do not work on every computer: only a first picture proves it
+        while !matches!(input, Input::Gdi) && seg.first.lock().unwrap().is_none() {
+            if seg.started.elapsed() > FIRST_WAIT || seg.child.try_wait().ok().flatten().is_some() {
+                std::thread::sleep(Duration::from_millis(40)); // the reader may still have the reason
+                let why = seg.tail.lock().unwrap().join(" | ");
+                return Err(why); // Drop ends ffmpeg
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        seg.started = Instant::now();
+        Ok(seg)
     }
 
     /// Asks ffmpeg to finish with `q`, kills it after `STOP_WAIT`, and adds the sound. Returns
     /// the file, and false when the sound could not be added.
     fn finish(mut self, ffmpeg: &Path) -> Result<(PathBuf, bool), String> {
+        self.feed = None; // sends the last picture and closes the input
         if let Some(mut si) = self.stdin.take() {
             let _ = si.write_all(b"q");
             let _ = si.flush();
@@ -852,6 +915,7 @@ pub struct Recording {
     before: Duration,
     ffmpeg: PathBuf,
     rect: Rect,
+    input: Input,
     settings: Settings,
     /// The microphone is silenced; holds across a pause.
     muted: Arc<AtomicBool>,
@@ -866,9 +930,9 @@ pub struct Saved {
     pub note: Option<String>,
 }
 
-/// Starts recording `r` into `<dir>\<stem>.mp4` (written as `.part` and renamed when it is
-/// finished). Refuses with too little free space.
-pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Result<Recording, String> {
+/// Starts recording `r`, or the window by itself, into `<dir>\<stem>.mp4` (written as `.part` and
+/// renamed when it is finished). Refuses with too little free space.
+pub fn start(ffmpeg: &Path, r: Rect, window: Option<isize>, s: &Settings, dir: &Path, stem: &str) -> Result<Recording, String> {
     std::fs::create_dir_all(dir).map_err(|e| tx("err.folder", e))?;
     if free_bytes(dir).is_some_and(|f| f < MIN_FREE) {
         return Err(t("err.disk"));
@@ -879,11 +943,29 @@ pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Re
         before: Duration::ZERO,
         ffmpeg: ffmpeg.into(),
         rect: r,
+        input: Input::Gdi,
         settings: s.clone(),
         dest: dir.join(format!("{stem}.mp4")),
         note: None,
         muted: Arc::default(),
     };
+    // the best way first; the old one works everywhere
+    if let Some((id, (w, h))) = window.and_then(|id| Some((id, grab::window_size(id)?))) {
+        (rec.input, rec.rect) = (Input::Window(id), Rect { w, h, ..r });
+        match rec.resume() {
+            Ok(()) => return Ok(rec),
+            Err(e) => eprintln!("shutter: window capture: {e}"),
+        }
+        rec.rect = r;
+    }
+    if let Some(on) = grab::screen(r) {
+        rec.input = Input::Screen(on);
+        match rec.resume() {
+            Ok(()) => return Ok(rec),
+            Err(e) => eprintln!("shutter: screen capture: {e}"),
+        }
+    }
+    rec.input = Input::Gdi;
     rec.resume()?;
     Ok(rec)
 }
@@ -907,6 +989,11 @@ impl Recording {
 
     pub fn rect(&self) -> Rect {
         self.rect
+    }
+
+    /// The window that is recorded by itself.
+    pub fn window(&self) -> Option<isize> {
+        if let Input::Window(id) = self.input { Some(id) } else { None }
     }
 
     /// Bytes written so far.
@@ -940,7 +1027,7 @@ impl Recording {
             let left = self.settings.max_secs().saturating_sub(self.before.as_secs()).max(1);
             let suffix = if self.parts.is_empty() { String::new() } else { (self.parts.len() + 1).to_string() };
             let part = self.part(&suffix);
-            self.seg = Some(Segment::start(&self.ffmpeg, self.rect, &self.settings, left, &self.muted, part)?);
+            self.seg = Some(Segment::start(&self.ffmpeg, self.rect, &self.input, &self.settings, left, &self.muted, part)?);
         }
         Ok(())
     }
@@ -1171,7 +1258,7 @@ mod tests {
     #[test]
     fn video_args_have_offsets_limits_and_order() {
         let out = Path::new(r"C:\My Videos\a.mp4.part");
-        let a = strings(build_args(R(-1920, 40, 640, 360), &Settings::default(), 600, out));
+        let a = strings(build_args(R(-1920, 40, 640, 360), &Input::Gdi, &Settings::default(), 600, out));
         let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
         assert!(has(&["-f", "gdigrab", "-framerate", "15"]));
         assert!(has(&["-draw_mouse", "1", "-offset_x", "-1920", "-offset_y", "40"]));
@@ -1180,6 +1267,12 @@ mod tests {
         assert!(has(&["-c:v", "libopenh264", "-b:v", "1000k"]));
         assert!(!a.contains(&"-nostdin".to_string()), "stdin carries q");
         assert_eq!(a.last().unwrap(), r"C:\My Videos\a.mp4.part");
+        let on = Input::Screen(Screen { number: 1, corner: (-1920, 0) });
+        let f = strings(build_args(R(-1900, 40, 640, 1440), &on, &Settings { max_height: 720, ..Settings::default() }, 5, out));
+        let f = &f[f.iter().position(|x| x == "-filter_complex").unwrap() + 1];
+        assert!(f.starts_with("ddagrab=output_idx=1:framerate=15:draw_mouse=1:offset_x=20:offset_y=40:video_size=640x1440,"), "{f}");
+        assert!(f.ends_with(",scale=320:720"), "{f}");
+        assert_eq!(first_frame("[Eval @ 0000005f13dfec60] 1798117264.776786"), Some(1798117264.776786));
         let pos = |k: &str| a.iter().position(|x| x == k).unwrap();
         assert!(pos("-offset_x") < pos("-i") && pos("-i") < pos("-t") && pos("-t") < pos("-c:v"));
     }
@@ -1187,14 +1280,14 @@ mod tests {
     #[test]
     fn a_smaller_size_and_the_sound_set_the_arguments() {
         let s = Settings { max_height: 720, ..Settings::default() };
-        let a = strings(build_args(R(0, 0, 1920, 1080), &s, 5, Path::new("a")));
+        let a = strings(build_args(R(0, 0, 1920, 1080), &Input::Gdi, &s, 5, Path::new("a")));
         let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
         assert!(has(&["-vf", "scale=1280:720"]) && has(&["-nostats", "-loglevel", "info"]));
         let a = strings(sound_args(Path::new("v"), Path::new("p"), 0.25, Path::new("o")));
         let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
         assert!(has(&["-i", "v", "-ss", "0.250", "-f", "s16le"]) && has(&["-i", "p", "-map", "0:v"]));
         assert_eq!(first_frame("  Duration: N/A, start: 1766395623.250000, bitrate: 1 kb/s"), Some(1766395623.25));
-        let a = strings(build_args(R(0, 0, 4, 1440), &s, 5, Path::new("a")));
+        let a = strings(build_args(R(0, 0, 4, 1440), &Input::Gdi, &s, 5, Path::new("a")));
         assert!(a.windows(2).any(|x| x == ["-vf", "scale=2:720,pad=16:720:-1:-1"]));
         assert_eq!(video_size(R(0, 0, 1000, 500), 720), (1000, 500));
         assert_eq!(video_size(R(0, 0, 2561, 1441), 1080).1, 1080);
@@ -1323,7 +1416,7 @@ mod tests {
         assert!(d.path().join("s.jpg").metadata().unwrap().len() > 0);
         assert!(d.path().join("s.png").metadata().unwrap().len() > 0);
         let s = Settings::default();
-        let rec = start(&exe, R(0, 0, 320, 240), &s, d.path(), "t").unwrap();
+        let rec = start(&exe, R(0, 0, 320, 240), None, &s, d.path(), "t").unwrap();
         std::thread::sleep(Duration::from_secs(2));
         let out = rec.stop().unwrap().path;
         assert_eq!(out, d.path().join("t.mp4"));
@@ -1331,7 +1424,7 @@ mod tests {
         assert!(out.metadata().unwrap().len() > 1000);
         // two stretches around a pause, with sound, become one file
         let s = Settings { system_audio: std::env::var_os("SHUTTER_NO_AUDIO").is_none(), ..s };
-        let mut rec = start(&exe, R(0, 0, 800, 500), &s, d.path(), "o'p").unwrap();
+        let mut rec = start(&exe, R(0, 0, 800, 500), None, &s, d.path(), "o'p").unwrap();
         std::thread::sleep(Duration::from_millis(1500));
         rec.pause().unwrap();
         assert!(rec.paused());
@@ -1350,13 +1443,44 @@ mod tests {
         std::fs::remove_file(d.path().join("conv")).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 4, "no leftovers");
         // the smallest area
-        let rec = start(&exe, R(10, 10, 2, 2), &s, d.path(), "tiny").unwrap();
+        let rec = start(&exe, R(10, 10, 2, 2), None, &s, d.path(), "tiny").unwrap();
         std::thread::sleep(Duration::from_millis(1200));
         let i = probe(&exe, &rec.stop().unwrap().path).unwrap();
         assert_eq!((i.w, i.h), (16, 16));
-        let rec = start(&exe, R(0, 0, 320, 240), &s, d.path(), "c").unwrap();
+        let rec = start(&exe, R(0, 0, 320, 240), None, &s, d.path(), "c").unwrap();
         std::thread::sleep(Duration::from_millis(500));
         rec.cancel();
         assert!(!d.path().join("c.mp4").exists() && !d.path().join("c.mp4.part").exists());
+    }
+
+    /// Records for a few seconds what the variables say and prints what came out:
+    /// `cargo test measure_recording -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "needs a window to record"]
+    fn measure_recording() {
+        let var = |k: &str| std::env::var(k).ok();
+        let window = var("SHUTTER_HWND").and_then(|v| v.parse().ok());
+        let n: Vec<i32> = var("SHUTTER_AREA").unwrap_or("0,0,1280,720".into()).split(',').map(|v| v.parse().unwrap()).collect();
+        let r = R(n[0], n[1], n[2] as u32, n[3] as u32);
+        let s = Settings { fps: 60, video_quality: "max".into(), system_audio: var("SHUTTER_SOUND").is_some(), ..Settings::default() };
+        let mut rec = start(&ffmpeg_exe(), r, window, &s, Path::new(&var("SHUTTER_OUT").unwrap()), &var("SHUTTER_NAME").unwrap()).unwrap();
+        println!("RECORDING");
+        let way = match rec.input {
+            Input::Window(_) => "window",
+            Input::Screen(_) => "screen",
+            Input::Gdi => "gdi",
+        };
+        let secs = var("SHUTTER_SECS").and_then(|v| v.parse().ok()).unwrap_or(4.0);
+        if var("SHUTTER_PAUSE").is_some() {
+            std::thread::sleep(Duration::from_secs_f64(secs / 2.0));
+            rec.pause().unwrap();
+            rec.resume().unwrap();
+            std::thread::sleep(Duration::from_secs_f64(secs / 2.0));
+        } else {
+            std::thread::sleep(Duration::from_secs_f64(secs));
+        }
+        let (ended, before) = (rec.has_ended(), rec.elapsed());
+        let saved = rec.stop().unwrap();
+        println!("{way}: {before:?}, ended by itself {ended}, {:?}, {:?}", probe(&ffmpeg_exe(), &saved.path), saved.note);
     }
 }
