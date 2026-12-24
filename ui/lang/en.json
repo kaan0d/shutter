@@ -192,6 +192,8 @@
   "set.format": "Image format",
   "set.format_hint": "PNG keeps every pixel, JPG makes smaller files.",
   "set.jpg_quality": "JPG quality",
+  "set.freeze": "Freeze the screen when the key is pressed",
+  "set.freeze_hint": "You choose from a still picture of that moment, open menus included. Not for scrolling screenshots, recordings or with a delay.",
   "set.copy": "Copy screenshots to the clipboard",
   "set.copy_hint": "The file is saved as well.",
   "set.cursor": "Include the mouse pointer",

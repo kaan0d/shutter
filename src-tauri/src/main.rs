@@ -170,6 +170,7 @@ fn main() {
             check_key,
             ui::capture_abort_select,
             ui::picker_data,
+            ui::picker_frozen,
             ui::capture_pick,
             ui::capture_stop,
             ui::capture_pause,

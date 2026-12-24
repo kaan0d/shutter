@@ -92,6 +92,16 @@ unsafe fn draw_pointer(dc: HDC, r: Rect, pointer: Pointer) {
     }
 }
 
+/// The part `r` of `px`, the pixels of `all`. None when `r` is not inside.
+pub fn crop(px: &[u8], all: Rect, r: Rect) -> Option<Vec<u8>> {
+    if crate::capture::cut_rect(r, all) != Some(r) {
+        return None;
+    }
+    let (x, y) = ((r.x - all.x) as usize * 4, (r.y - all.y) as usize);
+    let rows = px.chunks_exact(all.w as usize * 4).skip(y).take(r.h as usize);
+    Some(rows.flat_map(|row| &row[x..x + r.w as usize * 4]).copied().collect())
+}
+
 /// `pixels` as a picture.
 pub fn picture(px: &[u8], w: u32, h: u32) -> RgbImage {
     let mut rgb = vec![0u8; px.len() / 4 * 3];
@@ -267,6 +277,15 @@ mod tests {
     fn unrelated_pictures_are_not_joined() {
         let mut p = Page::new(view(0, 200, 0));
         assert!(!p.add(&view(5000, 200, 0)));
+    }
+
+    #[test]
+    fn crops_on_a_desktop_that_starts_left_of_zero() {
+        let all = Rect { x: -1, y: 0, w: 3, h: 2 };
+        let px: Vec<u8> = (0..6).flat_map(|n| [n; 4]).collect();
+        let one = |x, y| crop(&px, all, Rect { x, y, w: 1, h: 1 });
+        assert_eq!((one(-1, 0), one(1, 1), one(2, 0)), (Some(vec![0; 4]), Some(vec![5; 4]), None));
+        assert_eq!(crop(&px, all, Rect { x: 0, y: 0, w: 2, h: 2 }).unwrap(), [[1; 4], [2; 4], [4; 4], [5; 4]].concat());
     }
 
     #[test]

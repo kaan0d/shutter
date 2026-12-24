@@ -192,6 +192,8 @@
   "set.format": "Görüntü biçimi",
   "set.format_hint": "PNG her pikseli korur, JPG daha küçük dosya üretir.",
   "set.jpg_quality": "JPG kalitesi",
+  "set.freeze": "Tuşa basınca ekranı dondur",
+  "set.freeze_hint": "O anın donmuş görüntüsünden seçersin, açık menüler dahil. Kaydırmalı görüntüde, kayıtta ve gecikme varken çalışmaz.",
   "set.copy": "Ekran görüntülerini panoya kopyala",
   "set.copy_hint": "Dosya da ayrıca kaydedilir.",
   "set.cursor": "Fare imlecini dahil et",

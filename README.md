@@ -17,7 +17,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 
 ## Features
 
-- **Screenshots:** region, window, monitor, all screens, a scrolling page joined into one picture, or the last area once more. PNG or JPG, optional delay and clipboard copy.
+- **Screenshots:** region, window, monitor, all screens, a scrolling page joined into one picture, or the last area once more. PNG or JPG, optional delay and clipboard copy. The screen can be frozen when the key is pressed, to choose from that moment.
 - **Text (OCR):** drag over text on screen, or pick a saved picture, and the text goes to the clipboard. Runs PP-OCRv6 on Windows ML, offline.
 - **Recording:** region, window, monitor or all screens at up to 60 fps to MP4, WebM or GIF, with pause, microphone, system sound, webcam and click rings. A small bar shows time and size and can pause, mute the microphone or take a screenshot. A recorded window is followed when it moves, and nothing that lies over it gets into the video.
 - **After a capture:** a small panel to edit, copy, save, share, show in folder or delete.

@@ -83,6 +83,8 @@ pub struct Settings {
     pub max_minutes: u8,
     /// Put every screenshot on the clipboard.
     pub copy_shot: bool,
+    /// The picker shows the screen as it was when the key was pressed (screenshots only).
+    pub freeze: bool,
     /// Toast when a capture is saved (errors always show).
     pub notify: bool,
     /// Global shortcuts like "Ctrl+Alt+S"; empty is off.
@@ -176,6 +178,7 @@ impl Default for Settings {
             cursor: true,
             max_minutes: 10,
             copy_shot: true,
+            freeze: false,
             notify: true,
             shot_key: "Ctrl+Alt+S".into(),
             video_key: "Ctrl+Alt+R".into(),

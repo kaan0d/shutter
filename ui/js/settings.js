@@ -53,6 +53,7 @@ export function settings(first = tab) {
         pick('delay', t('set.delay'), t('set.delay_hint'), delays(), true),
         set(t('set.format'), t('set.format_hint'), select([['png', 'PNG'], ['jpg', 'JPG']], s().shot_format, async (v) => { await apply({ shot_format: v }); show(tab); }, { 'aria-label': t('set.format') })),
         s().shot_format === 'jpg' && set(t('set.jpg_quality'), null, h('input', { type: 'range', min: 10, max: 100, step: 5, value: s().jpg_quality, 'aria-label': t('set.jpg_quality'), oninput: (e) => { q.textContent = e.target.value; }, onchange: (e) => apply({ jpg_quality: Number(e.target.value) }) }), q),
+        sw('freeze', t('set.freeze'), t('set.freeze_hint')),
         sw('copy_shot', t('set.copy'), t('set.copy_hint')),
         sw('cursor', t('set.cursor'), t('set.cursor_hint')))];
     },

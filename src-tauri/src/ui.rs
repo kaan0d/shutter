@@ -6,7 +6,7 @@
 //! (a whole-screen recording): remote desktop programs do not show an excluded window either.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -67,6 +67,21 @@ struct Inner {
     windows: Vec<win::Window>,
     /// The area of the last screenshot, for `AGAIN`.
     last: Option<Rect>,
+    /// The desktop when the key was pressed, with the setting `freeze`.
+    frozen: Option<Arc<Frozen>>,
+}
+
+struct Frozen {
+    all: Rect,
+    px: Vec<u8>,
+}
+
+/// Where the pixels of a capture come from.
+enum From {
+    /// The screen, after the time it needs. `picked`: the pointer still has the cross of the picker.
+    Screen { ready: Duration, picked: bool },
+    /// The area cut out of the frozen screen.
+    Frozen(Vec<u8>),
 }
 
 /// Takes the area of the last screenshot once more; without one the picker opens.
@@ -142,13 +157,17 @@ static TOAST: Mutex<Option<(u64, ToastData)>> = Mutex::new(None);
 /// A hidden window with the toast page already loaded, so the next toast shows at once.
 static SPARE: Mutex<Option<String>> = Mutex::new(None);
 
-fn close_toasts(app: &AppHandle) {
+/// True when there was one.
+fn close_toasts(app: &AppHandle) -> bool {
+    let mut any = false;
     for (label, w) in app.webview_windows() {
         if label.starts_with(TOAST_PREFIX) && !is_spare(&label) {
             hide_now(&w);
             let _ = w.destroy();
+            any = true;
         }
     }
+    any
 }
 
 /// Our own notification: a small card at the bottom right of the main screen. It never takes
@@ -436,16 +455,16 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     let app = app.clone();
     // windows are built off the event loop thread (building from it can deadlock)
     std::thread::spawn(move || {
-        close_toasts(&app);
+        let had_toast = close_toasts(&app);
         let wait = if opts.reopen || mode == Mode::Video { PICKER_GONE } else { Duration::ZERO };
         // a screen may be gone since then
         if let Some(r) = same.and_then(|r| capture::cut_rect(r, desktop(&app)?)) {
-            return go(&app, mode, &kind, r, None, wait, false);
+            return go(&app, mode, &kind, r, None, From::Screen { ready: wait, picked: false });
         }
         let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
         if kind == "full" || (kind == "monitor" && one_screen) {
             match desktop(&app).and_then(|d| fit(mode)(d, d)) {
-                Some(d) => go(&app, mode, &kind, d, None, wait, false),
+                Some(d) => go(&app, mode, &kind, d, None, From::Screen { ready: wait, picked: false }),
                 None => {
                     abort_select(&app);
                     fail(&app, &t("err.screen"));
@@ -453,7 +472,24 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
             }
             return;
         }
-        state(&app).inner.lock().unwrap().windows = win::list(skip);
+        let s = settings(&app);
+        // a delay is for what happens after the choice, so it needs the living screen
+        let frozen = if s.freeze && s.delay == 0 && mode == Mode::Shot && kind != "scroll" {
+            std::thread::sleep(wait);
+            if had_toast {
+                next_picture();
+            }
+            let pointer = if s.cursor { Pointer::Shown } else { Pointer::Hidden };
+            desktop(&app).and_then(|all| Some(Arc::new(Frozen { all, px: scroll::pixels(all, pointer)? })))
+        } else {
+            None
+        };
+        {
+            let st = state(&app);
+            let mut g = st.inner.lock().unwrap();
+            g.windows = win::list(skip);
+            g.frozen = frozen;
+        }
         if let Err(e) = open_pickers(&app) {
             abort_select(&app);
             fail(&app, &e.to_string());
@@ -466,11 +502,16 @@ fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
     if mode == Mode::Video { capture::fit_rect } else { capture::cut_rect }
 }
 
-/// The choice is made: captures `rect` after `ready`, the time the screen needs.
-fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>, ready: Duration, picked: bool) {
+/// The choice is made: captures `rect`.
+fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>, from: From) {
     if mode == Mode::Shot && ["region", "window", "monitor"].contains(&kind) {
         state(app).inner.lock().unwrap().last = Some(rect);
     }
+    let (ready, picked) = match from {
+        From::Frozen(px) if kind == "text" => return take_text(app, rect, Some(px)),
+        From::Frozen(px) => return take_shot(app, Some((rect.w, rect.h, px))),
+        From::Screen { ready, picked } => (ready, picked),
+    };
     std::thread::sleep(ready);
     next_picture();
     let wait = settings(app).delay;
@@ -479,7 +520,13 @@ fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>
         std::thread::sleep(Duration::from_secs(wait.into()));
     }
     match mode {
-        Mode::Shot if kind == "text" => take_text(app, rect),
+        Mode::Shot if kind == "text" => take_text(app, rect, scroll::pixels(rect, Pointer::Hidden)),
+        Mode::Shot if kind == "scroll" => {
+            toast(app, "info", &t("toast.scrolling"), &t("toast.scrolling_hint"), None);
+            let page = scroll::run(rect);
+            close_toasts(app);
+            take_shot(app, page.map(|p| (p.width(), p.height(), p.pixels().flat_map(|p| [p.0[2], p.0[1], p.0[0], 0]).collect())));
+        }
         Mode::Shot => {
             // the cross of the picker stays until the mouse moves
             let pointer = match settings(app).cursor {
@@ -487,7 +534,7 @@ fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>
                 true if picked && wait == 0 => Pointer::Arrow,
                 true => Pointer::Shown,
             };
-            take_shot(app, rect, kind == "scroll", pointer);
+            take_shot(app, scroll::pixels(rect, pointer).map(|px| (rect.w, rect.h, px)));
         }
         Mode::Video => start_recording(app, rect, window),
     }
@@ -500,6 +547,8 @@ pub struct PickerData {
     /// Windows on this screen, topmost first, in its pixels.
     windows: Vec<win::Window>,
     width: u32,
+    /// The page asks for `picker_frozen` and shows it.
+    frozen: bool,
 }
 
 /// What picker number `monitor` offers. None while nothing is being picked.
@@ -514,7 +563,19 @@ pub fn picker_data(monitor: usize, app: AppHandle) -> Option<PickerData> {
         .filter(|w| capture::cut_rect(w.rect, b).is_some_and(|r| r.w.min(r.h) >= win::MIN_SIDE))
         .map(|w| win::Window { rect: Rect { x: w.rect.x - b.x, y: w.rect.y - b.y, ..w.rect }, ..w.clone() })
         .collect();
-    Some(PickerData { video: g.selecting? == Mode::Video, kind: g.kind.clone(), windows, width: b.w })
+    Some(PickerData { video: g.selecting? == Mode::Video, kind: g.kind.clone(), windows, width: b.w, frozen: g.frozen.is_some() })
+}
+
+/// The frozen picture of screen number `monitor`: red, green, blue, 255 for every pixel. Empty without one.
+#[tauri::command(async)]
+pub fn picker_frozen(monitor: usize, app: AppHandle) -> tauri::ipc::Response {
+    let b = app.available_monitors().ok().and_then(|m| m.get(monitor).map(monitor_rect));
+    let f = state(&app).inner.lock().unwrap().frozen.clone();
+    let mut px = b.zip(f).and_then(|(b, f)| scroll::crop(&f.px, f.all, b)).unwrap_or_default();
+    for p in px.as_chunks_mut::<4>().0 {
+        *p = [p[2], p[1], p[0], 255];
+    }
+    tauri::ipc::Response::new(px)
 }
 
 /// One hidden picker window per screen stays alive between captures, so showing it is instant:
@@ -610,7 +671,12 @@ fn close_pickers(app: &AppHandle) {
 /// Esc or a closed picker: back to idle.
 pub fn abort_select(app: &AppHandle) {
     close_pickers(app);
-    state(app).inner.lock().unwrap().selecting = None;
+    {
+        let st = state(app);
+        let mut g = st.inner.lock().unwrap();
+        g.selecting = None;
+        g.frozen = None;
+    }
     reopen(app);
 }
 
@@ -656,8 +722,14 @@ pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
     let all = desktop(&app).ok_or_else(|| t("err.screen"))?;
     let mode = state(&app).inner.lock().unwrap().selecting.ok_or_else(|| t("err.no_pick"))?;
     let fit = fit(mode);
+    let frozen = state(&app).inner.lock().unwrap().frozen.clone().filter(|_| pick.kind != "scroll");
     let rect = if pick.kind == "full" {
         fit(all, all)
+    } else if let (Some(id), Some(_)) = (pick.window, &frozen) {
+        // where it was, not where it is
+        let st = state(&app);
+        let g = st.inner.lock().unwrap();
+        g.windows.iter().find(|w| w.id == id).and_then(|w| fit(w.rect, all))
     } else if let Some(id) = pick.window {
         win::activate(id);
         win::rect(id).and_then(|r| fit(r, all))
@@ -669,6 +741,12 @@ pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
         fit(capture::to_physical((b.x, b.y), scale, (pick.x, pick.y, pick.w, pick.h)), b)
     };
     let rect = rect.ok_or_else(|| t("err.small"))?;
+    state(&app).inner.lock().unwrap().frozen = None;
+    if let Some(px) = frozen.and_then(|f| scroll::crop(&f.px, f.all, rect)) {
+        close_pickers(&app);
+        std::thread::spawn(move || go(&app, mode, &pick.kind, rect, None, From::Frozen(px)));
+        return Ok(());
+    }
     // a picture can be taken while the pickers are still closing, unless Windows cannot leave them out
     let left_out = app.webview_windows().iter().filter(|(l, _)| l.starts_with(SEL_PREFIX)).all(|(_, w)| hide_from_capture(w, true));
     let ready = match pick.window {
@@ -683,7 +761,7 @@ pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
         }
     };
     close_pickers(&app);
-    std::thread::spawn(move || go(&app, mode, &pick.kind, rect, pick.window, ready, true));
+    std::thread::spawn(move || go(&app, mode, &pick.kind, rect, pick.window, From::Screen { ready, picked: true }));
     Ok(())
 }
 
@@ -724,30 +802,23 @@ fn snap(app: &AppHandle) -> Result<(), String> {
     copied
 }
 
-/// Copies the text on screen in `rect`; no file is made.
-fn take_text(app: &AppHandle, rect: Rect) {
-    let res = scroll::grab(rect).ok_or_else(|| t("err.capture")).and_then(|img| library::clip_text(&img.into()));
+/// Copies the text in the pixels of `rect`; no file is made.
+fn take_text(app: &AppHandle, rect: Rect, px: Option<Vec<u8>>) {
+    let img = px.map(|px| scroll::picture(&px, rect.w, rect.h));
+    let res = img.ok_or_else(|| t("err.capture")).and_then(|img| library::clip_text(&img.into()));
     state(app).inner.lock().unwrap().selecting = None;
     reopen(app);
     match res {
         Ok(text) if text.is_empty() => warn(app, &t("toast.no_text"), &t("toast.no_text_hint")),
         Ok(text) if settings(app).notify => toast(app, "ok", &t("done.text"), &text, None),
-        Ok(_) => close_toasts(app),
+        Ok(_) => drop(close_toasts(app)),
         Err(e) => fail(app, &e),
     }
 }
 
 /// The picture goes to the clipboard and the panel shows at once; the file is written meanwhile.
-fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool, pointer: Pointer) {
+fn take_shot(app: &AppHandle, grabbed: Option<(u32, u32, Vec<u8>)>) {
     let s = settings(app);
-    let grabbed = if scrolling {
-        toast(app, "info", &t("toast.scrolling"), &t("toast.scrolling_hint"), None);
-        let page = scroll::run(rect);
-        close_toasts(app);
-        page.map(|p| (p.width(), p.height(), p.pixels().flat_map(|p| [p.0[2], p.0[1], p.0[0], 0]).collect()))
-    } else {
-        scroll::pixels(rect, pointer).map(|px| (rect.w, rect.h, px))
-    };
     reopen(app);
     let free = || state(app).inner.lock().unwrap().selecting = None;
     let Some((w, h, px)) = grabbed else {

@@ -61,6 +61,13 @@ function setKind(k) {
 async function open() {
   data = await invoke('picker_data', { monitor: mon });
   if (!data) return;
+  if (data.frozen) {
+    const px = new Uint8ClampedArray(await invoke('picker_frozen', { monitor: mon }));
+    if (!px.length) return; // cancelled meanwhile
+    const c = h('canvas', { width: data.width, height: px.length / 4 / data.width, 'aria-hidden': 'true' });
+    c.getContext('2d').putImageData(new ImageData(px, data.width), 0, 0);
+    document.body.prepend(c);
+  }
   await loadLang((await invoke('get_settings')).lang);
   const offered = KINDS.filter((k) => !data.video || !SHOT_ONLY.includes(k));
   hint = h('p', { role: 'status' });
