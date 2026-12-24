@@ -18,7 +18,7 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SW_HIDE, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    SW_HIDE, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_EX_STYLE,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
@@ -343,11 +343,15 @@ fn next_picture() {
 
 /// Keeps a click on the window from taking the focus.
 fn overlay(w: &WebviewWindow) {
+    add_style(w, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
+}
+
+fn add_style(w: &WebviewWindow, style: WINDOW_EX_STYLE) {
     if let Some(h) = hwnd(w) {
         // SAFETY: plain calls on a window this process owns.
         unsafe {
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_NOACTIVATE.0 | WS_EX_TOOLWINDOW.0) as isize);
+            SetWindowLongPtrW(h, GWL_EXSTYLE, ex | style.0 as isize);
         }
     }
 }
@@ -531,6 +535,9 @@ pub fn ensure_pickers(app: &AppHandle) -> tauri::Result<()> {
     }
     for i in 0..n {
         let w = overlay_window(app, &format!("{SEL_PREFIX}{i}"), "capture.html")?;
+        // Browsers take any other window of this size for one that hides them: they stop drawing, and
+        // YouTube goes on with a blurred picture. A tool window does not count.
+        add_style(&w, WS_EX_TOOLWINDOW);
         no_transitions(&w);
     }
     Ok(())
@@ -748,6 +755,9 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool, pointer: Pointer) {
         return fail(app, &t("err.capture"));
     };
     let out = shot_path(&s);
+    // takes the name, so that the next screenshot need not wait for this file; `write_image` tells what fails
+    let _ = std::fs::create_dir_all(s.shot_dir()).and_then(|()| std::fs::File::create(&out));
+    free();
     let saved = std::thread::scope(|on| {
         let save = on.spawn(|| library::write_image(&scroll::picture(&px, w, h).into(), s.jpg(), &out));
         let copied = if s.copy_shot { library::clip_pixels(&px, w, h) } else { Ok(()) };
@@ -766,7 +776,6 @@ fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool, pointer: Pointer) {
         }
         save.join().unwrap_or_else(|_| Err(t("err.capture")))
     });
-    free();
     match saved {
         Ok(()) => {
             changed(app);

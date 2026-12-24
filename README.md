@@ -66,6 +66,7 @@ CI runs the tests with real ffmpeg captures (without sound, the machine has no a
 
 - A window is recorded by itself, so menus and dialogs that open as windows of their own are missing. With the webcam or click rings on, the area of the window is recorded instead and does not follow it.
 - An area on several screens is read the old way and reaches about 25 pictures a second.
+- Protected video (Netflix and similar) is black in screenshots and recordings; Windows leaves it out.
 - Sound comes from the default Windows devices. It is written to its own file and joined when the recording stops.
 - WebM and GIF are converted from the MP4 after stopping, so long recordings take a while.
 - Scrolling capture needs content that reacts to the mouse wheel and stands still between steps. It cannot scroll windows that run as administrator, such as Task Manager.
