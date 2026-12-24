@@ -6,6 +6,7 @@ use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
 
 use image::DynamicImage;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, Manager};
@@ -193,6 +194,66 @@ fn clip_image(img: DynamicImage) -> Result<(), String> {
     arboard::Clipboard::new().and_then(|mut c| c.set_image(data)).map_err(|e| format!("{}: {e}", t("err.clipboard")))
 }
 
+/// Puts the pixels of a screenshot (see `scroll::pixels`) on the clipboard, without packing them first.
+pub fn clip_pixels(px: &[u8], w: u32, h: u32) -> Result<(), String> {
+    let dib = dib(px, w, h);
+    let put = || -> windows::core::Result<()> {
+        use windows::Win32::Foundation::{GlobalFree, HANDLE};
+        use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+        use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+        use windows::Win32::System::Ole::CF_DIB;
+        // SAFETY: the memory has the size of `dib`; Windows owns it once SetClipboardData took it.
+        unsafe {
+            // another program may be looking at the clipboard right now
+            let mut open = OpenClipboard(None);
+            for _ in 0..20 {
+                if open.is_ok() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                open = OpenClipboard(None);
+            }
+            open?;
+            let set = || -> windows::core::Result<()> {
+                EmptyClipboard()?;
+                let mem = GlobalAlloc(GMEM_MOVEABLE, dib.len())?;
+                let to = GlobalLock(mem);
+                if to.is_null() {
+                    let e = windows::core::Error::from_thread();
+                    let _ = GlobalFree(Some(mem));
+                    return Err(e);
+                }
+                std::ptr::copy_nonoverlapping(dib.as_ptr(), to.cast::<u8>(), dib.len());
+                let _ = GlobalUnlock(mem);
+                SetClipboardData(CF_DIB.0.into(), Some(HANDLE(mem.0))).map(drop).inspect_err(|_| {
+                    let _ = GlobalFree(Some(mem));
+                })
+            };
+            let res = set();
+            let _ = CloseClipboard();
+            res
+        }
+    };
+    put().map_err(|e| format!("{}: {e}", t("err.clipboard")))
+}
+
+/// The picture format every program can paste: a 40 byte header, then rows of blue, green, red from
+/// the bottom up, each filled up to four bytes.
+fn dib(px: &[u8], w: u32, h: u32) -> Vec<u8> {
+    let row = (w as usize * 3).next_multiple_of(4);
+    let mut out = Vec::with_capacity(40 + row * h as usize);
+    for v in [40, w, h, 1 | 24 << 16, 0, (row * h as usize) as u32, 0, 0, 0, 0] {
+        out.extend(v.to_le_bytes());
+    }
+    out.resize(40 + row * h as usize, 0);
+    for (to, from) in out[40..].chunks_exact_mut(row).zip(px.chunks_exact(w as usize * 4).rev()) {
+        for (to, from) in to.as_chunks_mut::<3>().0.iter_mut().zip(from.as_chunks::<4>().0) {
+            *to = [from[0], from[1], from[2]];
+        }
+    }
+    out
+}
+
 /// A picture goes to the clipboard as a picture, a video as a file.
 #[tauri::command(async)]
 pub fn copy_path(app: AppHandle, path: String) -> Result<(), String> {
@@ -281,11 +342,15 @@ pub fn open_editor(app: AppHandle, path: String) -> Result<(), String> {
 pub fn write_image(img: &DynamicImage, jpg: Option<u8>, out: &Path) -> Result<(), String> {
     let save = || -> Result<(), String> {
         std::fs::create_dir_all(out.parent().unwrap_or(Path::new("."))).map_err(|e| e.to_string())?;
+        let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
+        let w = std::io::BufWriter::new(f);
         match jpg {
-            None => img.save(out).map_err(|e| e.to_string()),
+            None => {
+                // as small as the default, in half the time
+                let png = PngEncoder::new_with_quality(w, CompressionType::Level(4), FilterType::Sub);
+                img.write_with_encoder(png).map_err(|e| e.to_string())
+            }
             Some(q) => {
-                let f = std::fs::File::create(out).map_err(|e| e.to_string())?;
-                let w = std::io::BufWriter::new(f);
                 image::codecs::jpeg::JpegEncoder::new_with_quality(w, q)
                     .encode_image(&img.to_rgb8())
                     .map_err(|e| e.to_string())
@@ -514,6 +579,46 @@ mod tests {
     fn renaming_keeps_folder_and_extension() {
         assert_eq!(renamed(Path::new(r"C:\a\b.png"), "x.y"), Path::new(r"C:\a\x.y.png"));
         assert_eq!(renamed(Path::new(r"C:\a\b.png"), r"..\evil"), Path::new(r"C:\a\.._evil.png"));
+    }
+
+    #[test]
+    fn clipboard_rows_are_filled_up_and_upside_down() {
+        // 1 x 2 pixels: the upper one 1 2 3, the lower one 4 5 6
+        let d = dib(&[1, 2, 3, 0, 4, 5, 6, 0], 1, 2);
+        assert_eq!(d[..16], [40, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0]);
+        assert_eq!(d[40..], [4, 5, 6, 0, 1, 2, 3, 0]);
+    }
+
+    /// The steps of a screenshot of the first screen:
+    /// `cargo test --release measure_shot -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "measures"]
+    fn measure_shot() {
+        use image::ImageEncoder;
+        let (w, h) = (2560, 1440);
+        let time = |name: &str, f: &mut dyn FnMut() -> usize| {
+            let mut all: Vec<_> = (0..7).map(|_| (std::time::Instant::now(), f()).0.elapsed()).collect();
+            all.sort();
+            println!("{name}: {:?}, {} bytes", all[3], f());
+        };
+        time("compositor", &mut || unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_ok().into());
+        let mut px = Vec::new();
+        time("grab", &mut || {
+            px = crate::scroll::pixels(capture::Rect { x: 0, y: 0, w, h }, crate::scroll::Pointer::Shown).unwrap();
+            px.len()
+        });
+        time("clipboard format", &mut || dib(&px, w, h).len());
+        time("colours", &mut || crate::scroll::picture(&px, w, h).len());
+        let img = crate::scroll::picture(&px, w, h);
+        for c in [CompressionType::Fast, CompressionType::Level(4), CompressionType::Default] {
+            for f in [FilterType::Adaptive, FilterType::Sub] {
+                time(&format!("png {c:?} {f:?}"), &mut || {
+                    let mut out = Vec::new();
+                    PngEncoder::new_with_quality(&mut out, c, f).write_image(&img, w, h, image::ExtendedColorType::Rgb8).unwrap();
+                    out.len()
+                });
+            }
+        }
     }
 
     #[test]

@@ -276,7 +276,7 @@ fn main() {
             }
             let h = handle.clone();
             std::thread::spawn(move || {
-                if let Err(e) = ui::ensure_pickers(&h) {
+                if let Err(e) = ui::ensure_pickers(&h).and_then(|()| ui::ensure_toast(&h)) {
                     eprintln!("shutter: pickers: {e}");
                 }
             });

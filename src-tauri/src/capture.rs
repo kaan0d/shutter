@@ -562,19 +562,12 @@ pub fn bitrate_bps(w: u32, h: u32, fps: u8, quality: &str) -> u64 {
     (u64::from(w) * u64::from(h) * u64::from(fps) * bpp100 / 100).clamp(1_000_000, 40_000_000)
 }
 
-/// ffmpeg's MJPEG scale (2 best, 31 worst) for a JPG quality of 1..=100.
-pub fn jpg_qscale(quality: u8) -> u32 {
-    2 + (100 - u32::from(quality.clamp(1, 100))) * 29 / 99
-}
-
 /// gdigrab input options for `r` (they must come before the output options).
-fn input_args(r: Rect, fps: Option<u8>, cursor: bool) -> Vec<OsString> {
+fn input_args(r: Rect, fps: u8, cursor: bool) -> Vec<OsString> {
     let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab"]
         .map(OsString::from)
         .into();
-    if let Some(f) = fps {
-        a.extend(["-framerate".into(), f.to_string().into()]);
-    }
+    a.extend(["-framerate".into(), fps.to_string().into()]);
     a.extend(["-draw_mouse", if cursor { "1" } else { "0" }].map(OsString::from));
     a.extend(["-offset_x".into(), r.x.to_string().into()]);
     a.extend(["-offset_y".into(), r.y.to_string().into()]);
@@ -617,7 +610,7 @@ fn screen_filter(r: Rect, on: &Screen, s: &Settings) -> String {
 pub fn build_args(r: Rect, input: &Input, s: &Settings, secs: u64, out: &Path) -> Vec<OsString> {
     let s = s.clone().normalized();
     let mut a = match input {
-        Input::Gdi => input_args(r, Some(s.fps), s.cursor),
+        Input::Gdi => input_args(r, s.fps, s.cursor),
         // pictures come when there is a new one: their time is the time they arrive
         Input::Window(_) => {
             let mut a: Vec<OsString> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgr0"].map(OsString::from).into();
@@ -651,18 +644,6 @@ pub fn build_args(r: Rect, input: &Input, s: &Settings, secs: u64, out: &Path) -
     a.extend(["-c:v", "libopenh264", "-b:v"].map(OsString::from));
     a.push(format!("{}k", bitrate_bps(w, h, s.fps, &s.video_quality) / 1000).into());
     a.extend(["-pix_fmt", "yuv420p", "-f", "mp4", "-movflags", "+faststart"].map(OsString::from));
-    a.push(out.into());
-    a
-}
-
-/// ffmpeg arguments for one picture of `r`: PNG, or JPG with `jpg` as the quality.
-pub fn shot_args(r: Rect, cursor: bool, jpg: Option<u8>, out: &Path) -> Vec<OsString> {
-    let mut a = input_args(r, None, cursor);
-    a.extend(["-frames:v", "1", "-update", "1"].map(OsString::from));
-    if let Some(q) = jpg {
-        a.extend(["-c:v", "mjpeg", "-pix_fmt", "yuvj420p", "-q:v"].map(OsString::from));
-        a.push(jpg_qscale(q).to_string().into());
-    }
     a.push(out.into());
     a
 }
@@ -735,14 +716,6 @@ pub fn join_job(child: &Child) {
             );
         }
     }
-}
-
-/// One picture of `r` into `out` (PNG, or JPG when `jpg` is a quality).
-pub fn shot(ffmpeg: &Path, r: Rect, cursor: bool, jpg: Option<u8>, out: &Path) -> Result<(), String> {
-    if let Some(d) = out.parent() {
-        std::fs::create_dir_all(d).map_err(|e| tx("err.folder", e))?;
-    }
-    run_ffmpeg(ffmpeg, shot_args(r, cursor, jpg, out), out)
 }
 
 /// Joins a video with the raw sound that started `skip` seconds before it.
@@ -1301,19 +1274,6 @@ mod tests {
     }
 
     #[test]
-    fn shot_args_take_one_frame() {
-        let a = strings(shot_args(R(0, 0, 100, 80), false, None, Path::new("a.png")));
-        let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
-        assert!(has(&["-draw_mouse", "0"]) && has(&["-frames:v", "1", "-update", "1"]));
-        assert!(!a.contains(&"-framerate".to_string()) && !a.contains(&"mjpeg".to_string()));
-        assert_eq!(a.last().unwrap(), "a.png");
-        let j = strings(shot_args(R(0, 0, 100, 80), true, Some(100), Path::new("a.jpg")));
-        assert!(j.windows(2).any(|x| x == ["-q:v", "2"]) && j.contains(&"mjpeg".to_string()));
-        assert_eq!(jpg_qscale(1), 31);
-        assert_eq!(jpg_qscale(90), 4);
-    }
-
-    #[test]
     fn bitrate_scales_with_size_and_stays_in_range() {
         assert_eq!(bitrate_bps(64, 64, 10, "medium"), 1_000_000);
         assert_eq!(bitrate_bps(1920, 1080, 15, "medium"), 4_665_600);
@@ -1402,7 +1362,7 @@ mod tests {
         assert_eq!(frame_window(R(100, 100, 640, 360)), R(95, 95, 650, 370));
     }
 
-    /// Real capture, when ffmpeg is installed (skipped otherwise): a PNG, a 2 s MP4, a cancel.
+    /// Real capture, when ffmpeg is installed (skipped otherwise): a 2 s MP4, a cancel.
     #[test]
     fn captures_for_real_when_ffmpeg_is_there() {
         let exe = ffmpeg_exe();
@@ -1411,10 +1371,6 @@ mod tests {
             return;
         }
         let d = tempfile::tempdir().unwrap();
-        shot(&exe, R(0, 0, 320, 240), true, None, &d.path().join("s.png")).unwrap();
-        shot(&exe, R(0, 0, 320, 240), true, Some(80), &d.path().join("s.jpg")).unwrap();
-        assert!(d.path().join("s.jpg").metadata().unwrap().len() > 0);
-        assert!(d.path().join("s.png").metadata().unwrap().len() > 0);
         let s = Settings::default();
         let rec = start(&exe, R(0, 0, 320, 240), None, &s, d.path(), "t").unwrap();
         std::thread::sleep(Duration::from_secs(2));
@@ -1441,7 +1397,7 @@ mod tests {
             run_ffmpeg(&exe, convert_args(&out, fmt, &part), &part).unwrap();
         }
         std::fs::remove_file(d.path().join("conv")).unwrap();
-        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 4, "no leftovers");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2, "no leftovers");
         // the smallest area
         let rec = start(&exe, R(10, 10, 2, 2), None, &s, d.path(), "tiny").unwrap();
         std::thread::sleep(Duration::from_millis(1200));

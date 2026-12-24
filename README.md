@@ -55,6 +55,8 @@ No tauri CLI or npm needed; `ui/` is embedded by the build. Settings are in `%LO
 | Letters read wrong, 60 drawn test pictures | 0.7% with PP-OCRv6, 8.6% with the OCR of Windows |
 | Pictures read without any mistake | 52 of 60 with PP-OCRv6 |
 | Time to read a small area | about 0.4 s |
+| From the choice of an area to the clipboard, 800 × 500 / 2560 × 1440 | about 30 / 55 ms |
+| From the choice to the panel on screen | under 0.1 s |
 | Different pictures in a 60 fps recording, 2560 × 1440 screen or window | 60 a second (42 with `gdigrab` at 1280 × 720) |
 | Setup file | 2.2 MB, CI fails above 5 MB |
 

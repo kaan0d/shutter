@@ -30,7 +30,7 @@ const answers = {
   get_settings: { settings, defaults: settings, shot_default: '', video_default: '', lang: 'en', version: '0.3.0', ffmpeg: true, upload_key: true },
   library: { items: [item('mountains.png', 1200, 700, 32074, 0, true), item('trip-to-lisbon.png', 1200, 700, 39709, 1), item('route-map.png', 1200, 700, 24112, 2), item('visitors.png', 1200, 700, 8352, 3)], free: 2e11 },
   update_state: { step: 'none' },
-  toast_data: { kind: 'ok', title: 'Link copied', body: 'mountains.png', path: 'mountains.png', video: false, link: true, auto: false, ms: 1e9 },
+  toast_data: { kind: 'ok', title: 'Link copied', body: 'mountains.png', path: 'mountains.png', video: false, link: true, auto: false, saved: true, lang: 'en', ms: 1e9 },
 };
 const app = `window.__TAURI__ = (() => {
   const answers = ${JSON.stringify(answers)}, off = async () => () => {};

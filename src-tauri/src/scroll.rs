@@ -7,12 +7,15 @@ use image::RgbImage;
 use windows::Win32::Foundation::POINT;
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap, CreateCompatibleDC,
-    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SRCCOPY, SelectObject,
+    DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HDC, ReleaseDC, SRCCOPY, SelectObject,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_WHEEL, MOUSEINPUT, SendInput, VK_ESCAPE,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, SetCursorPos};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CURSOR_SHOWING, CURSORINFO, DI_NORMAL, DrawIconEx, GetCursorInfo, GetCursorPos, GetIconInfo, ICONINFO, IDC_ARROW,
+    LoadCursorW, SetCursorPos,
+};
 
 use crate::capture::Rect;
 
@@ -21,8 +24,17 @@ const MAX_HEIGHT: u32 = 30_000;
 /// Time a page gets to finish its smooth scrolling.
 const SETTLE: Duration = Duration::from_millis(450);
 
-/// The pixels of `r` on the desktop.
-pub fn grab(r: Rect) -> Option<RgbImage> {
+/// The mouse pointer in a picture.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pointer {
+    Hidden,
+    Shown,
+    /// An arrow: the real pointer still has the cross of our picker.
+    Arrow,
+}
+
+/// The pixels of `r` on the desktop: rows from the top, blue, green, red and an unused byte.
+pub fn pixels(r: Rect, pointer: Pointer) -> Option<Vec<u8>> {
     let (w, h) = (r.w as i32, r.h as i32);
     let mut px = vec![0u8; r.w as usize * r.h as usize * 4];
     // SAFETY: every object is released here; `px` has room for h rows of w 4-byte pixels.
@@ -32,6 +44,9 @@ pub fn grab(r: Rect) -> Option<RgbImage> {
         let bmp = CreateCompatibleBitmap(screen, w, h);
         let old = SelectObject(dc, bmp.into());
         let copied = BitBlt(dc, 0, 0, w, h, Some(screen), r.x, r.y, SRCCOPY | CAPTUREBLT).is_ok();
+        if pointer != Pointer::Hidden {
+            draw_pointer(dc, r, pointer);
+        }
         SelectObject(dc, old);
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
@@ -51,10 +66,43 @@ pub fn grab(r: Rect) -> Option<RgbImage> {
         ReleaseDC(None, screen);
         copied && rows == h
     };
-    ok.then(|| RgbImage::from_fn(r.w, r.h, |x, y| {
-        let i = (y as usize * r.w as usize + x as usize) * 4;
-        image::Rgb([px[i + 2], px[i + 1], px[i]])
-    }))
+    ok.then_some(px)
+}
+
+/// Draws the mouse pointer into a picture of `r`. Without one on screen nothing happens.
+unsafe fn draw_pointer(dc: HDC, r: Rect, pointer: Pointer) {
+    // SAFETY: the pointer belongs to Windows; the two bitmaps of `icon` are ours and released.
+    unsafe {
+        let mut c = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+        if GetCursorInfo(&mut c).is_err() || c.flags != CURSOR_SHOWING {
+            return;
+        }
+        if pointer == Pointer::Arrow
+            && let Ok(arrow) = LoadCursorW(None, IDC_ARROW)
+        {
+            c.hCursor = arrow;
+        }
+        let mut icon = ICONINFO::default();
+        if GetIconInfo(c.hCursor.into(), &mut icon).is_ok() {
+            let (x, y) = (c.ptScreenPos.x - r.x - icon.xHotspot as i32, c.ptScreenPos.y - r.y - icon.yHotspot as i32);
+            let _ = DrawIconEx(dc, x, y, c.hCursor.into(), 0, 0, 0, None, DI_NORMAL);
+            let _ = DeleteObject(icon.hbmMask.into());
+            let _ = DeleteObject(icon.hbmColor.into());
+        }
+    }
+}
+
+/// `pixels` as a picture.
+pub fn picture(px: &[u8], w: u32, h: u32) -> RgbImage {
+    let mut rgb = vec![0u8; px.len() / 4 * 3];
+    for (to, from) in rgb.as_chunks_mut::<3>().0.iter_mut().zip(px.as_chunks::<4>().0) {
+        *to = [from[2], from[1], from[0]];
+    }
+    RgbImage::from_raw(w, h, rgb).expect("three bytes for every pixel")
+}
+
+pub fn grab(r: Rect) -> Option<RgbImage> {
+    Some(picture(&pixels(r, Pointer::Hidden)?, r.w, r.h))
 }
 
 /// One number per pixel row. The edges are left out: the see-through window border on the left,
@@ -222,8 +270,16 @@ mod tests {
     }
 
     #[test]
+    fn colours_are_in_the_right_order() {
+        assert_eq!(picture(&[1, 2, 3, 0, 4, 5, 6, 0], 2, 1).into_raw(), [3, 2, 1, 6, 5, 4]);
+    }
+
+    #[test]
     fn grabs_the_real_screen() {
         let i = grab(Rect { x: 0, y: 0, w: 64, h: 48 }).unwrap();
         assert_eq!((i.width(), i.height()), (64, 48));
+        for p in [Pointer::Shown, Pointer::Arrow] {
+            assert_eq!(pixels(Rect { x: 0, y: 0, w: 64, h: 48 }, p).unwrap().len(), 64 * 48 * 4);
+        }
     }
 }

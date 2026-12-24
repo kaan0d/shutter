@@ -7,7 +7,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -18,12 +18,13 @@ use windows::Win32::Foundation::{HWND, POINT};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-    SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+    SW_HIDE, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::capture::{self, Rect, Recording, Settings};
 use crate::i18n::{t, tx};
+use crate::scroll::Pointer;
 use crate::{library, scroll, win};
 
 const SEL_PREFIX: &str = "capture-sel-";
@@ -39,8 +40,10 @@ const CLICK_SIZE: f64 = 64.0;
 const BAR_SIZE: (f64, f64) = (560.0, 48.0);
 /// Below this much free space a running recording is stopped (bytes).
 const STOP_FREE: u64 = 200 << 20;
-/// Time the compositor needs to drop the picker before a screenshot is taken.
+/// Time until our own window is gone and what was under it has drawn itself.
 const PICKER_GONE: Duration = Duration::from_millis(250);
+/// Time a picked window needs to draw itself as the active one.
+const ACTIVE: Duration = Duration::from_millis(60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -110,7 +113,7 @@ pub fn settings(app: &AppHandle) -> Settings {
     app.state::<Mutex<Settings>>().lock().unwrap().clone()
 }
 
-/// What the toast page shows. The page asks for it with `toast_data` when it has loaded.
+/// What the toast page shows. It comes with the event "toast", or the page asks with `toast_data`.
 #[derive(Clone, Serialize)]
 pub struct ToastData {
     kind: &'static str,
@@ -121,6 +124,9 @@ pub struct ToastData {
     /// The panel offers a link, or fetches it by itself.
     link: bool,
     auto: bool,
+    /// The file is written; until then the page waits for the event "saved".
+    saved: bool,
+    lang: &'static str,
     /// Time on screen; the page counts it and stops while the mouse is over it.
     ms: u64,
 }
@@ -133,10 +139,13 @@ const PANEL_SIZE: (f64, f64) = (380.0, 300.0);
 const TOAST_MAX: Duration = Duration::from_secs(120);
 const TOAST_MARGIN: f64 = 12.0;
 static TOAST: Mutex<Option<(u64, ToastData)>> = Mutex::new(None);
+/// A hidden window with the toast page already loaded, so the next toast shows at once.
+static SPARE: Mutex<Option<String>> = Mutex::new(None);
 
 fn close_toasts(app: &AppHandle) {
     for (label, w) in app.webview_windows() {
-        if label.starts_with(TOAST_PREFIX) {
+        if label.starts_with(TOAST_PREFIX) && !is_spare(&label) {
+            hide_now(&w);
             let _ = w.destroy();
         }
     }
@@ -145,6 +154,49 @@ fn close_toasts(app: &AppHandle) {
 /// Our own notification: a small card at the bottom right of the main screen. It never takes
 /// the focus and goes away by itself (or on a click).
 fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&Path>) {
+    toast_with(app, kind, title, body, path, true);
+}
+
+/// The file of the panel on screen is written now.
+fn toast_saved(app: &AppHandle, path: &Path) {
+    let mut g = TOAST.lock().unwrap();
+    if let Some((_, d)) = g.as_mut()
+        && d.path.as_deref() == Some(&*path.to_string_lossy())
+    {
+        d.saved = true;
+    }
+    let _ = app.emit("saved", path);
+}
+
+fn is_spare(label: &str) -> bool {
+    SPARE.lock().unwrap().as_deref() == Some(label)
+}
+
+/// Loads the toast page into a hidden window, if none is waiting.
+pub fn ensure_toast(app: &AppHandle) -> tauri::Result<()> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    static BUILDING: Mutex<()> = Mutex::new(());
+    let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+    if SPARE.lock().unwrap().is_some() {
+        return Ok(());
+    }
+    let label = format!("{TOAST_PREFIX}{}", COUNT.fetch_add(1, Ordering::Relaxed));
+    *SPARE.lock().unwrap() = Some(label.clone());
+    let made = overlay_window(app, &label, "toast.html");
+    match made {
+        Ok(w) => {
+            overlay(&w);
+            no_transitions(&w); // there at once, and gone at once when the next capture closes it
+            Ok(())
+        }
+        Err(e) => {
+            *SPARE.lock().unwrap() = None;
+            Err(e)
+        }
+    }
+}
+
+fn toast_with(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Option<&Path>, saved: bool) {
     let ms = if kind == "err" || path.is_some() { 9000 } else { 5000 };
     let passing = kind == "info"; // shown while something is captured
     let css = if path.is_some() { PANEL_SIZE } else { TOAST_SIZE };
@@ -156,6 +208,8 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
         link: path.is_some_and(|p| settings(app).may_upload(library::is_video(p))),
         auto: path.is_some_and(|p| settings(app).uploads_itself(library::is_video(p))),
         path: path.map(|p| p.to_string_lossy().into_owned()),
+        saved,
+        lang: crate::i18n::current(),
         ms,
     };
     let id = {
@@ -168,14 +222,25 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
     // windows are built off the event loop thread (building from it can deadlock)
     std::thread::spawn(move || {
         close_toasts(&app);
-        let Ok(w) = overlay_window(&app, &format!("{TOAST_PREFIX}{id}"), "toast.html") else { return };
+        let label = loop {
+            if ensure_toast(&app).is_err() {
+                return;
+            }
+            // another toast may have been faster
+            if let Some(l) = SPARE.lock().unwrap().take() {
+                break l;
+            }
+        };
+        let Some(w) = app.get_webview_window(&label) else { return };
         if TOAST.lock().unwrap().as_ref().is_none_or(|t| t.0 != id) {
             let _ = w.destroy(); // a newer toast was asked for while this window was being built
             return;
         }
-        overlay(&w);
-        no_transitions(&w); // gone at once when the next capture closes it
         hide_from_capture(&w, passing);
+        // under the lock, so that "saved" comes after it or is already in it
+        if let Some((_, d)) = TOAST.lock().unwrap().as_ref() {
+            let _ = app.emit_to(w.label(), "toast", d);
+        }
         if let Some(m) = app.primary_monitor().ok().flatten() {
             let k = m.scale_factor();
             let wa = m.work_area();
@@ -188,6 +253,10 @@ fn toast(app: &AppHandle, kind: &'static str, title: &str, body: &str, path: Opt
                 h: th,
             };
             place(&w, r, false);
+        }
+        std::thread::sleep(Duration::from_millis(500)); // the next one can wait until this one is drawn
+        if let Err(e) = ensure_toast(&app) {
+            eprintln!("shutter: toast: {e}");
         }
         std::thread::sleep(TOAST_MAX);
         if TOAST.lock().unwrap().as_ref().is_some_and(|t| t.0 == id) {
@@ -216,7 +285,10 @@ pub fn report_error(app: AppHandle, msg: String) {
 }
 
 #[tauri::command]
-pub fn toast_data() -> Option<ToastData> {
+pub fn toast_data(w: WebviewWindow) -> Option<ToastData> {
+    if is_spare(w.label()) {
+        return None;
+    }
     TOAST.lock().unwrap().as_ref().map(|t| t.1.clone())
 }
 
@@ -242,10 +314,30 @@ fn place(w: &WebviewWindow, r: Rect, activate: bool) {
 
 /// Keeps the window out of screenshots and recordings. Remote desktop programs (AnyDesk) do not
 /// show it either, so only for windows that may lie over a captured area.
-fn hide_from_capture(w: &WebviewWindow, hide: bool) {
+/// False when Windows cannot do it (before Windows 10 2004).
+fn hide_from_capture(w: &WebviewWindow, hide: bool) -> bool {
+    // SAFETY: a plain call on a window this process owns; failing only leaves it capturable.
+    hwnd(w).is_some_and(|h| unsafe { SetWindowDisplayAffinity(h, if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) }.is_ok())
+}
+
+/// Hides a window before this returns; `WebviewWindow::hide` only asks for it.
+fn hide_now(w: &WebviewWindow) {
     if let Some(h) = hwnd(w) {
-        // SAFETY: a plain call on a window this process owns; failing only leaves it capturable.
-        let _ = unsafe { SetWindowDisplayAffinity(h, if hide { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }) };
+        // SAFETY: a plain call on a window this process owns.
+        unsafe {
+            let _ = ShowWindow(h, SW_HIDE);
+        }
+    }
+}
+
+/// Waits until what was hidden before this call is off the screen: the picture being put together
+/// now may still have it, the one after that does not.
+fn next_picture() {
+    for _ in 0..2 {
+        // SAFETY: takes nothing; without a compositor it fails at once.
+        unsafe {
+            let _ = windows::Win32::Graphics::Dwm::DwmFlush();
+        }
     }
 }
 
@@ -303,9 +395,9 @@ fn overlay_window(app: &AppHandle, label: &str, page: &str) -> tauri::Result<Web
 }
 
 /// Starts a capture (window, tray, shortcut): the picker, or straight away when there is nothing
-/// to choose. A picker or recording already open, or no ffmpeg, answers with a notification.
+/// to choose. A picker or recording already open, or no ffmpeg for a video, answers with a notification.
 pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
-    if !capture::ffmpeg_exe().is_file() {
+    if mode == Mode::Video && !capture::ffmpeg_exe().is_file() {
         return fail(app, &t("err.no_ffmpeg"));
     }
     let s = settings(app);
@@ -341,14 +433,15 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     // windows are built off the event loop thread (building from it can deadlock)
     std::thread::spawn(move || {
         close_toasts(&app);
+        let wait = if opts.reopen || mode == Mode::Video { PICKER_GONE } else { Duration::ZERO };
         // a screen may be gone since then
         if let Some(r) = same.and_then(|r| capture::cut_rect(r, desktop(&app)?)) {
-            return go(&app, mode, &kind, r, None);
+            return go(&app, mode, &kind, r, None, wait, false);
         }
         let one_screen = app.available_monitors().is_ok_and(|m| m.len() == 1);
         if kind == "full" || (kind == "monitor" && one_screen) {
             match desktop(&app).and_then(|d| fit(mode)(d, d)) {
-                Some(d) => go(&app, mode, &kind, d, None),
+                Some(d) => go(&app, mode, &kind, d, None, wait, false),
                 None => {
                     abort_select(&app);
                     fail(&app, &t("err.screen"));
@@ -369,12 +462,13 @@ fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
     if mode == Mode::Video { capture::fit_rect } else { capture::cut_rect }
 }
 
-/// The choice is made and nothing of ours is on screen any more: wait, then capture `rect`.
-fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>) {
+/// The choice is made: captures `rect` after `ready`, the time the screen needs.
+fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>, ready: Duration, picked: bool) {
     if mode == Mode::Shot && ["region", "window", "monitor"].contains(&kind) {
         state(app).inner.lock().unwrap().last = Some(rect);
     }
-    std::thread::sleep(PICKER_GONE);
+    std::thread::sleep(ready);
+    next_picture();
     let wait = settings(app).delay;
     if wait > 0 {
         toast(app, "info", &tx("toast.delay", wait), "", None);
@@ -382,7 +476,15 @@ fn go(app: &AppHandle, mode: Mode, kind: &str, rect: Rect, window: Option<isize>
     }
     match mode {
         Mode::Shot if kind == "text" => take_text(app, rect),
-        Mode::Shot => take_shot(app, rect, kind == "scroll"),
+        Mode::Shot => {
+            // the cross of the picker stays until the mouse moves
+            let pointer = match settings(app).cursor {
+                false => Pointer::Hidden,
+                true if picked && wait == 0 => Pointer::Arrow,
+                true => Pointer::Shown,
+            };
+            take_shot(app, rect, kind == "scroll", pointer);
+        }
         Mode::Video => start_recording(app, rect, window),
     }
 }
@@ -560,8 +662,21 @@ pub fn capture_pick(pick: Pick, app: AppHandle) -> Result<(), String> {
         fit(capture::to_physical((b.x, b.y), scale, (pick.x, pick.y, pick.w, pick.h)), b)
     };
     let rect = rect.ok_or_else(|| t("err.small"))?;
+    // a picture can be taken while the pickers are still closing, unless Windows cannot leave them out
+    let left_out = app.webview_windows().iter().filter(|(l, _)| l.starts_with(SEL_PREFIX)).all(|(_, w)| hide_from_capture(w, true));
+    let ready = match pick.window {
+        _ if mode == Mode::Video || !left_out => PICKER_GONE,
+        None => Duration::ZERO,
+        // a program does not draw what is covered, so a covered window needs longer
+        Some(id) => {
+            let st = state(&app);
+            let g = st.inner.lock().unwrap();
+            let free = g.windows.iter().find(|w| capture::cut_rect(w.rect, rect).is_some()).is_some_and(|w| w.id == id);
+            if free { ACTIVE } else { PICKER_GONE }
+        }
+    };
     close_pickers(&app);
-    std::thread::spawn(move || go(&app, mode, &pick.kind, rect, pick.window));
+    std::thread::spawn(move || go(&app, mode, &pick.kind, rect, pick.window, ready, true));
     Ok(())
 }
 
@@ -591,10 +706,12 @@ fn snap(app: &AppHandle) -> Result<(), String> {
     };
     let s = settings(app);
     let out = shot_path(&s);
-    capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)?;
+    let pointer = if s.cursor { Pointer::Shown } else { Pointer::Hidden };
+    let px = scroll::pixels(rect, pointer).ok_or_else(|| t("err.capture"))?;
+    let copied = if s.copy_shot { library::clip_pixels(&px, rect.w, rect.h) } else { Ok(()) };
+    library::write_image(&scroll::picture(&px, rect.w, rect.h).into(), s.jpg(), &out)?;
     changed(app);
     let _ = app.emit_to(BAR, "snapped", ());
-    let copied = if s.copy_shot { library::copy_image(&out).map_err(|_| t("err.clipboard")) } else { Ok(()) };
     let app = app.clone();
     std::thread::spawn(move || crate::upload::by_itself(&app, &out));
     copied
@@ -613,37 +730,48 @@ fn take_text(app: &AppHandle, rect: Rect) {
     }
 }
 
-fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool) {
+/// The picture goes to the clipboard and the panel shows at once; the file is written meanwhile.
+fn take_shot(app: &AppHandle, rect: Rect, scrolling: bool, pointer: Pointer) {
     let s = settings(app);
-    let out = shot_path(&s);
-    let res = if scrolling {
+    let grabbed = if scrolling {
         toast(app, "info", &t("toast.scrolling"), &t("toast.scrolling_hint"), None);
-        let page = scroll::run(rect).ok_or_else(|| t("err.capture"));
+        let page = scroll::run(rect);
         close_toasts(app);
-        page.and_then(|img| library::write_image(&img.into(), s.jpg(), &out))
+        page.map(|p| (p.width(), p.height(), p.pixels().flat_map(|p| [p.0[2], p.0[1], p.0[0], 0]).collect()))
     } else {
-        capture::shot(&capture::ffmpeg_exe(), rect, s.cursor, s.jpg(), &out)
+        scroll::pixels(rect, pointer).map(|px| (rect.w, rect.h, px))
     };
-    state(app).inner.lock().unwrap().selecting = None;
     reopen(app);
-    match res {
+    let free = || state(app).inner.lock().unwrap().selecting = None;
+    let Some((w, h, px)) = grabbed else {
+        free();
+        return fail(app, &t("err.capture"));
+    };
+    let out = shot_path(&s);
+    let saved = std::thread::scope(|on| {
+        let save = on.spawn(|| library::write_image(&scroll::picture(&px, w, h).into(), s.jpg(), &out));
+        let copied = if s.copy_shot { library::clip_pixels(&px, w, h) } else { Ok(()) };
+        if let Err(e) = &copied {
+            eprintln!("shutter: {e}");
+        }
+        if s.notify {
+            let title = match copied {
+                Err(_) => "toast.shot_not_copied",
+                Ok(()) if s.copy_shot => "toast.shot_copied",
+                Ok(()) => "toast.shot",
+            };
+            toast_with(app, "ok", &t(title), &file_name(&out), Some(&out), false);
+        } else if let Err(e) = copied {
+            fail(app, &e);
+        }
+        save.join().unwrap_or_else(|_| Err(t("err.capture")))
+    });
+    free();
+    match saved {
         Ok(()) => {
             changed(app);
-            let copied = if s.copy_shot { library::copy_image(&out) } else { Ok(()) };
-            if let Err(e) = &copied {
-                eprintln!("shutter: clipboard: {e}");
-            }
-            if s.notify {
-                let title = match copied {
-                    Err(_) => "toast.shot_not_copied",
-                    Ok(()) if s.copy_shot => "toast.shot_copied",
-                    Ok(()) => "toast.shot",
-                };
-                toast(app, "ok", &t(title), &file_name(&out), Some(&out));
-            } else {
-                if copied.is_err() {
-                    fail(app, &t("err.clipboard"));
-                }
+            toast_saved(app, &out);
+            if !s.notify {
                 crate::upload::by_itself(app, &out);
             }
         }
