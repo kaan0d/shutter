@@ -87,7 +87,9 @@ jobs:
           echo "$url"
           curl -ksS --fail "$url" | cmp - "$pic"
           sudo ls -l data
-          test "$(curl -ks -o /dev/null -w '%{http_code}' -F "file=@$pic" https://localhost/upload)" = 401
+          # big enough that the answer comes while curl is still sending
+          head -c 20M /dev/zero > /tmp/big
+          for f in "$pic" /tmp/big; do test "$(curl -ks -o /dev/null -w '%{http_code}' -F "file=@$f" https://localhost/upload)" = 401; done
           curl -ksS --fail -X DELETE -H "Authorization: Bearer $key" "$url"
           test "$(curl -ks -o /dev/null -w '%{http_code}' "$url")" = 404
           sudo docker image ls shutter-server

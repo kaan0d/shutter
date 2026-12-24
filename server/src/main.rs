@@ -159,20 +159,30 @@ impl Drop for Part {
     }
 }
 
-async fn upload(State(c): Shared, headers: HeaderMap, form: Multipart) -> Response {
+async fn upload(State(c): Shared, headers: HeaderMap, mut form: Multipart) -> Response {
     if !c.allows(&headers) {
+        skip(&mut form).await;
         return no(StatusCode::UNAUTHORIZED, "wrong key");
     }
-    match store(&c, form).await {
+    match store(&c, &mut form).await {
         Ok(name) => (StatusCode::CREATED, Json(json!({ "url": format!("{}/{name}", c.url) }))).into_response(),
         Err((code, why)) => {
             eprintln!("upload refused: {why}");
+            skip(&mut form).await;
             no(code, &why)
         }
     }
 }
 
-async fn store(c: &Config, mut form: Multipart) -> Result<String, (StatusCode, String)> {
+/// Reads the rest of a refused upload and throws it away. Without this the connection closes while
+/// the sender is still sending, and Caddy answers 502 instead of the reason.
+/// shortcut: ten seconds at most, so a slow and big upload still ends in a 502.
+async fn skip(form: &mut Multipart) {
+    let rest = async { while let Ok(Some(_)) = form.next_field().await {} };
+    let _ = tokio::time::timeout(Duration::from_secs(10), rest).await;
+}
+
+async fn store(c: &Config, form: &mut Multipart) -> Result<String, (StatusCode, String)> {
     let broken = |e: axum::extract::multipart::MultipartError| (StatusCode::BAD_REQUEST, e.body_text());
     let disk = |e: std::io::Error| (StatusCode::INTERNAL_SERVER_ERROR, format!("cannot write: {e}"));
     let mut file = loop {
