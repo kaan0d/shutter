@@ -10,7 +10,7 @@ let tab = 'general';
 const set = (title, hint, ...controls) => h('div', { class: 'set' }, h('div', { class: 'fill' }, h('div', null, title), hint && h('small', null, hint)), ...controls);
 const group = (title, ...rows) => h('div', { class: 'group' }, title && h('h2', null, title), rows);
 
-export function settings() {
+export function settings(first = tab) {
   const body = h('div', { class: 'page narrow', role: 'tabpanel' });
   const tabs = TABS.map((id) => h('button', { type: 'button', role: 'tab', onclick: () => show(id) }, t(`tab.${id}`)));
   const bar = h('div', { class: 'tabs', role: 'tablist', 'aria-label': t('nav.settings'), onkeydown: (e) => {
@@ -202,7 +202,7 @@ export function settings() {
     tabs.forEach((b, i) => { b.setAttribute('aria-selected', TABS[i] === id); b.tabIndex = TABS[i] === id ? 0 : -1; });
     body.replaceChildren(...pages[id]().filter(Boolean));
   }
-  show(tab);
+  show(first);
   return { el: h('section', null, bar, h('div', { class: 'scroll' }, body)), refresh: () => { if (tab === 'storage' && !body.contains(document.activeElement)) show(tab); } };
 }
 

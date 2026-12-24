@@ -22,7 +22,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, HSTRING, Interface, PCWSTR, w};
 
-use crate::capture::{APP_NAME, MIN_SIDE, Rect};
+use crate::capture::{APP_NAME, Rect};
+
+/// Smaller ones are helpers of a program, not windows to pick.
+pub const MIN_SIDE: u32 = 64;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Window {

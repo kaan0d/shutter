@@ -4,9 +4,9 @@
 import { btn, choice, h, here, icon, invoke, loadLang, t } from './js/core.js';
 
 const mon = Number(here().label.split('-').pop()) || 0;
-// css px: a click is not a box. A screenshot can be any size; where a click means something, or
-// for a video, a shaky click must not count as one.
-const least = () => (data.video || kind === 'scroll' ? 8 : Number.EPSILON);
+// css px: a click is not a box. An area can be any size; only where a click picks a window must a
+// shaky one not count as a box.
+const least = () => (kind === 'scroll' ? 8 : Number.EPSILON);
 const KINDS = ['region', 'window', 'monitor', 'full', 'scroll', 'text'];
 const SHOT_ONLY = ['scroll', 'text'];
 const box = h('div', { id: 'box', hidden: true });

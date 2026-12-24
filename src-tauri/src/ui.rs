@@ -364,7 +364,7 @@ pub fn begin(app: &AppHandle, mode: Mode, opts: Opts) {
     });
 }
 
-/// Only a video has a smallest size.
+/// A video needs even sides.
 fn fit(mode: Mode) -> fn(Rect, Rect) -> Option<Rect> {
     if mode == Mode::Video { capture::fit_rect } else { capture::cut_rect }
 }
@@ -405,7 +405,7 @@ pub fn picker_data(monitor: usize, app: AppHandle) -> Option<PickerData> {
     let windows = g
         .windows
         .iter()
-        .filter(|w| capture::fit_rect(w.rect, b).is_some())
+        .filter(|w| capture::cut_rect(w.rect, b).is_some_and(|r| r.w.min(r.h) >= win::MIN_SIDE))
         .map(|w| win::Window { rect: Rect { x: w.rect.x - b.x, y: w.rect.y - b.y, ..w.rect }, ..w.clone() })
         .collect();
     Some(PickerData { video: g.selecting? == Mode::Video, kind: g.kind.clone(), windows, width: b.w })

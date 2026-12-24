@@ -48,16 +48,12 @@ function actions() {
     } });
     return b;
   };
-  const pick = (label, options, key, num) => h('label', null, label, select(options, s[key], (v) => save({ [key]: num ? Number(v) : v })));
-  const more = h('div', { class: 'more', hidden: true },
-    pick(t('set.fps'), fpsList(), 'fps', true), pick(t('set.quality'), qualities(), 'video_quality'),
-    pick(t('set.resolution'), heights(), 'max_height', true), pick(t('set.video_format'), formats(), 'video_format'));
-  const open = btn({ label: t('home.more'), kind: 'small ghost', 'aria-expanded': 'false', onclick: () => { more.hidden = !more.hidden; open.setAttribute('aria-expanded', String(!more.hidden)); } });
+  const open = btn({ label: t('home.more'), kind: 'small ghost', onclick: () => app.go('settings', 'recording') });
   return h('div', { class: 'actions' },
     h('div', { class: 'action' }, start(false, t('home.shot'), s.shot_key), modes(false),
       h('div', { class: 'under' }, h('label', { class: 'row' }, t('set.delay'), select(delays(), s.delay, (v) => save({ delay: Number(v) }))), h('span', { class: 'fill' }), h('label', { class: 'row' }, t('home.copy'), toggle(s.copy_shot, (v) => save({ copy_shot: v }), t('home.copy'))))),
     h('div', { class: 'action' }, start(true, t('home.record'), s.video_key), modes(true),
-      h('div', { class: 'under' }, quick('mic', 'mic', t('rec.mic')), quick('system_audio', 'speaker', t('rec.system')), quick('webcam', 'webcam', t('rec.webcam')), quick('clicks', 'click', t('rec.clicks')), h('span', { class: 'fill' }), open), more));
+      h('div', { class: 'under' }, quick('mic', 'mic', t('rec.mic')), quick('system_audio', 'speaker', t('rec.system')), quick('webcam', 'webcam', t('rec.webcam')), quick('clicks', 'click', t('rec.clicks')), h('span', { class: 'fill' }), open)));
 }
 
 function row(it) {

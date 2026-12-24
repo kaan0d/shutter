@@ -11,7 +11,7 @@ Screenshots, screen recordings, offline text recognition and an image editor for
 <details>
 <summary>The dashboard</summary>
 
-![Dashboard with capture modes and recent captures](docs/home.png)
+![Dashboard with capture modes and recent captures](docs/pictures/home.png)
 
 </details>
 

@@ -72,6 +72,9 @@ await run(`document.querySelector('.top b').textContent = 'Screenshot saved'`);
 await mark([[`[...document.querySelectorAll('.acts button')].find((b) => b.title === 'Upload and copy link')`, '']]);
 await save('panel', { x: 0, y: 0, width: 380, height: 300 });
 
+await open('/index.html', 1080, 580);
+await save('home', { x: 0, y: 0, width: 1080, height: 580 });
+
 await open('/index.html', 960, 640);
 await run(`[...document.querySelectorAll('nav button')].find((b) => b.textContent === 'Settings').click()`); await sleep(400);
 await run(`[...document.querySelectorAll('[role=tab]')].find((b) => b.textContent === 'Sharing').click()`); await sleep(500);

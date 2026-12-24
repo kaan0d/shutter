@@ -21,8 +21,8 @@ use crate::i18n::{t, tx};
 pub const FFMPEG: &str = r"ffmpeg\ffmpeg.exe";
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub const APP_NAME: &str = "shutter";
-/// Smallest captured side in physical pixels.
-pub const MIN_SIDE: u32 = 64;
+/// The encoder takes no smaller side; a smaller area gets a black border.
+const MIN_VIDEO: u32 = 16;
 /// A recording does not start with less free space than this (bytes).
 pub const MIN_FREE: u64 = 1 << 30;
 /// ffmpeg stops the file itself at this size (bytes).
@@ -530,7 +530,7 @@ pub fn effective_scale(reported: f64, monitor_w: u32, inner_css_w: f64) -> f64 {
     reported
 }
 
-/// `r` cut to `bounds`; None when nothing is left. Screenshots have no smallest size.
+/// `r` cut to `bounds`; None when nothing is left.
 pub fn cut_rect(r: Rect, bounds: Rect) -> Option<Rect> {
     let x0 = r.x.max(bounds.x);
     let y0 = r.y.max(bounds.y);
@@ -539,11 +539,12 @@ pub fn cut_rect(r: Rect, bounds: Rect) -> Option<Rect> {
     (x1 > x0 && y1 > y0).then(|| Rect { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32 })
 }
 
-/// `cut_rect` for a video: sides even, at least `MIN_SIDE`.
+/// `cut_rect` for a video: sides even, at least 2.
 pub fn fit_rect(r: Rect, bounds: Rect) -> Option<Rect> {
     let r = cut_rect(r, bounds)?;
-    let (w, h) = (even_down(r.w), even_down(r.h));
-    (w >= MIN_SIDE && h >= MIN_SIDE).then_some(Rect { w, h, ..r })
+    let (w, h) = (even_down(r.w).max(2), even_down(r.h).max(2));
+    // a single pixel at the edge grows inwards
+    Some(Rect { x: r.x.min(bounds.right() - w as i32), y: r.y.min(bounds.bottom() - h as i32), w, h })
 }
 
 /// Video bitrate (bit/s) for a quality: 0.07 (low), 0.15 (medium, keeps screen text readable),
@@ -600,8 +601,15 @@ pub fn build_args(r: Rect, s: &Settings, secs: u64, out: &Path) -> Vec<OsString>
     a.extend(["-t".into(), secs.to_string().into()]);
     a.extend(["-fs".into(), MAX_BYTES.to_string().into()]);
     let (w, h) = video_size(r, s.max_height);
+    let mut filters = Vec::new();
     if (w, h) != (r.w, r.h) {
-        a.extend(["-vf".into(), format!("scale={w}:{h}").into()]);
+        filters.push(format!("scale={w}:{h}"));
+    }
+    if w < MIN_VIDEO || h < MIN_VIDEO {
+        filters.push(format!("pad={}:{}:-1:-1", w.max(MIN_VIDEO), h.max(MIN_VIDEO)));
+    }
+    if !filters.is_empty() {
+        a.extend(["-vf".into(), filters.join(",").into()]);
     }
     a.extend(["-c:v", "libopenh264", "-b:v"].map(OsString::from));
     a.push(format!("{}k", bitrate_bps(w, h, s.fps, &s.video_quality) / 1000).into());
@@ -861,9 +869,6 @@ pub struct Saved {
 /// Starts recording `r` into `<dir>\<stem>.mp4` (written as `.part` and renamed when it is
 /// finished). Refuses with too little free space.
 pub fn start(ffmpeg: &Path, r: Rect, s: &Settings, dir: &Path, stem: &str) -> Result<Recording, String> {
-    if r.w < MIN_SIDE || r.h < MIN_SIDE {
-        return Err(t("err.small"));
-    }
     std::fs::create_dir_all(dir).map_err(|e| tx("err.folder", e))?;
     if free_bytes(dir).is_some_and(|f| f < MIN_FREE) {
         return Err(t("err.disk"));
@@ -1147,9 +1152,10 @@ mod tests {
     fn fit_rounds_even_clamps_and_enforces_minimum() {
         let screen = R(0, 0, 2560, 1440);
         assert_eq!(fit_rect(R(10, 10, 301, 201), screen), Some(R(10, 10, 300, 200)));
-        assert_eq!(fit_rect(R(2500, 0, 200, 100), screen), None);
+        assert_eq!(fit_rect(R(2500, 0, 200, 100), screen), Some(R(2500, 0, 60, 100)));
         assert_eq!(fit_rect(R(2400, 0, 400, 100), screen), Some(R(2400, 0, 160, 100)));
-        assert_eq!(fit_rect(R(0, 0, 63, 200), screen), None);
+        assert_eq!(fit_rect(R(7, 7, 1, 3), screen), Some(R(7, 7, 2, 2)));
+        assert_eq!(fit_rect(R(2559, 0, 9, 9), screen), Some(R(2558, 0, 2, 8)));
         assert_eq!(fit_rect(R(5000, 0, 200, 200), screen), None);
         assert_eq!(cut_rect(R(10, 10, 1, 3), screen), Some(R(10, 10, 1, 3)));
         assert_eq!(cut_rect(R(2559, 0, 9, 9), screen), Some(R(2559, 0, 1, 9)));
@@ -1188,6 +1194,8 @@ mod tests {
         let has = |w: &[&str]| a.windows(w.len()).any(|x| x == w);
         assert!(has(&["-i", "v", "-ss", "0.250", "-f", "s16le"]) && has(&["-i", "p", "-map", "0:v"]));
         assert_eq!(first_frame("  Duration: N/A, start: 1766395623.250000, bitrate: 1 kb/s"), Some(1766395623.25));
+        let a = strings(build_args(R(0, 0, 4, 1440), &s, 5, Path::new("a")));
+        assert!(a.windows(2).any(|x| x == ["-vf", "scale=2:720,pad=16:720:-1:-1"]));
         assert_eq!(video_size(R(0, 0, 1000, 500), 720), (1000, 500));
         assert_eq!(video_size(R(0, 0, 2561, 1441), 1080).1, 1080);
     }
@@ -1341,6 +1349,11 @@ mod tests {
         }
         std::fs::remove_file(d.path().join("conv")).unwrap();
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 4, "no leftovers");
+        // the smallest area
+        let rec = start(&exe, R(10, 10, 2, 2), &s, d.path(), "tiny").unwrap();
+        std::thread::sleep(Duration::from_millis(1200));
+        let i = probe(&exe, &rec.stop().unwrap().path).unwrap();
+        assert_eq!((i.w, i.h), (16, 16));
         let rec = start(&exe, R(0, 0, 320, 240), &s, d.path(), "c").unwrap();
         std::thread::sleep(Duration::from_millis(500));
         rec.cancel();
